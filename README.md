@@ -18,6 +18,8 @@ Built with **Next.js (App Router) + TypeScript**, exported as plain HTML/JS/CSS 
 
 You cannot reach the real Recorder from a dev machine. Use mock Recorder-shaped data (~50 fictional people):
 
+Copy `env.example` to `.env.local` for local overrides.
+
 ```bash
 # env
 NEXT_PUBLIC_USE_MOCK=1 npm run dev

@@ -9,7 +9,7 @@ import { ProfileCard } from "@/components/people/ProfileCard";
 import { getRecorderClient } from "@/lib/api/client";
 import type { RecorderLocation } from "@/lib/api/types";
 import { deviceKey } from "@/lib/api/types";
-import { isMockEnabled, POLL_INTERVAL_MS } from "@/lib/config";
+import { DEVICE_NAME, isMockEnabled, POLL_INTERVAL_MS } from "@/lib/config";
 import { createLiveUpdates } from "@/lib/live/websocket";
 import { resetMockStore } from "@/lib/mock/store";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -49,8 +49,9 @@ export function TrackerApp() {
 
   const refresh = useCallback(async () => {
     const data = await client.fetchLast();
-    setPeople(data);
-    return data;
+    const filtered = data.filter((p) => p.device === DEVICE_NAME);
+    setPeople(filtered);
+    return filtered;
   }, [client]);
 
   useEffect(() => {
