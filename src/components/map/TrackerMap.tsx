@@ -8,7 +8,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { Avatar } from "@/components/ui/Avatar";
 import type { RecorderLocation } from "@/lib/api/types";
 import { displayName } from "@/lib/api/types";
-import { mapStyleForColorScheme } from "@/lib/config";
+import { isMockEnabled, mapStyleForColorScheme } from "@/lib/config";
+import { OFM_SYMBOL_FONT } from "@/lib/map/openFreeMapFonts";
 import { faceDataUrl } from "@/lib/format";
 import { formatRelativeTime } from "@/lib/format";
 import { createMap } from "@/lib/map/createMap";
@@ -20,10 +21,22 @@ import { smoothTowards } from "@/lib/map/interpolate";
 import { spreadCoincident, type SpreadLocation } from "@/lib/map/spread";
 import type { TrackPoint } from "@/lib/track/filter";
 
+export interface HistoryRenderStats {
+  zoom: number;
+  dotFeatures: number;
+  labelFeatures: number;
+  lineFeatures: number;
+}
+
 export interface TrackerMapHandle {
   flyTo: (lon: number, lat: number, zoom?: number) => void;
   fitAll: (locations: RecorderLocation[]) => void;
   fitTrack: (segments: TrackPoint[][]) => void;
+  /** Center history track at label-friendly zoom (no animation). */
+  focusHistoryTrack: (zoom?: number) => void;
+  waitMapIdle: () => Promise<void>;
+  getHistoryRenderStats: () => HistoryRenderStats | null;
+  openFirstHistoryDotPopup: () => boolean;
 }
 
 export type HistoryOverlay = {
@@ -60,6 +73,12 @@ const MAP_AVATAR_PX = 30;
 const CLUSTER_FACE_PX = 22;
 const LABEL_MIN_ZOOM = 15;
 
+declare global {
+  interface Window {
+    fmtMap?: TrackerMapHandle;
+  }
+}
+
 export function TrackerMap({
   locations,
   selectedKey,
@@ -79,6 +98,11 @@ export function TrackerMap({
   const playMarkerRef = useRef<maplibregl.Marker | null>(null);
   const trackFitFingerprint = useRef<string | null>(null);
   const historyPopupRef = useRef<maplibregl.Popup | null>(null);
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const openHistoryDotPopupRef = useRef<
+    (feature: maplibregl.MapGeoJSONFeature) => void
+  >(() => {});
   const dark = useRef(
     typeof window !== "undefined" &&
       window.matchMedia("(prefers-color-scheme: dark)").matches,
@@ -148,11 +172,85 @@ export function TrackerMap({
     map.fitBounds(bounds, { padding: { top: 72, bottom: 200, left: 56, right: 400 }, maxZoom: 14, duration: 900 });
   }, []);
 
+  const waitMapIdle = useCallback((): Promise<void> => {
+    const map = mapInstance.current;
+    if (!map) return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => resolve();
+      if (!map.isMoving() && map.loaded() && map.areTilesLoaded()) {
+        done();
+        return;
+      }
+      map.once("idle", done);
+    });
+  }, []);
+
+  const focusHistoryTrack = useCallback((zoom = 15.6) => {
+    const map = mapInstance.current;
+    const segs = historyRef.current?.segments;
+    if (!map || !segs?.length) return;
+    const flat = segs.flat();
+    const bounds = new maplibregl.LngLatBounds();
+    flat.forEach((p) => bounds.extend([p.lon, p.lat]));
+    const center = bounds.getCenter();
+    map.jumpTo({
+      center: [center.lng, center.lat],
+      zoom,
+      bearing: 0,
+      pitch: 0,
+    });
+  }, []);
+
+  const getHistoryRenderStats = useCallback((): HistoryRenderStats | null => {
+    const map = mapInstance.current;
+    if (!map) return null;
+    const dotFeatures = map.queryRenderedFeatures({ layers: [TRACK_DOTS_LAYER] }).length;
+    const labelFeatures = map.queryRenderedFeatures({
+      layers: [TRACK_LABELS_LAYER],
+    }).length;
+    const lineFeatures = map.queryRenderedFeatures({ layers: [TRACK_LAYER] }).length;
+    return {
+      zoom: map.getZoom(),
+      dotFeatures,
+      labelFeatures,
+      lineFeatures,
+    };
+  }, []);
+
+  const openFirstHistoryDotPopup = useCallback((): boolean => {
+    const map = mapInstance.current;
+    if (!map) return false;
+    const feats = map.queryRenderedFeatures({ layers: [TRACK_DOTS_LAYER] });
+    if (!feats[0]) return false;
+    openHistoryDotPopupRef.current(feats[0]);
+    return true;
+  }, []);
+
   useEffect(() => {
-    if (mapRef) {
-      mapRef.current = { flyTo, fitAll, fitTrack };
-    }
-  }, [mapRef, flyTo, fitAll, fitTrack]);
+    const handle: TrackerMapHandle = {
+      flyTo,
+      fitAll,
+      fitTrack,
+      focusHistoryTrack,
+      waitMapIdle,
+      getHistoryRenderStats,
+      openFirstHistoryDotPopup,
+    };
+    if (mapRef) mapRef.current = handle;
+    if (isMockEnabled()) window.fmtMap = handle;
+    return () => {
+      if (isMockEnabled() && window.fmtMap === handle) delete window.fmtMap;
+    };
+  }, [
+    mapRef,
+    flyTo,
+    fitAll,
+    fitTrack,
+    focusHistoryTrack,
+    waitMapIdle,
+    getHistoryRenderStats,
+    openFirstHistoryDotPopup,
+  ]);
 
   useEffect(() => {
     if (!containerRef.current || mapInstance.current) return;
@@ -174,6 +272,13 @@ export function TrackerMap({
       };
       map.on("zoom", syncZoom);
       map.on("moveend", syncZoom);
+      const container = containerRef.current;
+      const markIdle = () => container?.setAttribute("data-map-idle", "true");
+      const clearIdle = () => container?.removeAttribute("data-map-idle");
+      map.on("idle", markIdle);
+      map.on("movestart", clearIdle);
+      map.on("dataloading", clearIdle);
+      markIdle();
     });
 
     return () => {
@@ -253,7 +358,7 @@ export function TrackerMap({
           "text-size": 11,
           "text-offset": [0, 1.1],
           "text-anchor": "top",
-          "text-font": ["Open Sans Regular", "Arial Unicode MS Regular"],
+          "text-font": [...OFM_SYMBOL_FONT],
           "text-allow-overlap": false,
           "text-ignore-placement": false,
           "text-optional": true,
@@ -364,6 +469,7 @@ export function TrackerMap({
         .setHTML(formatPopup(feature.properties))
         .addTo(map);
     };
+    openHistoryDotPopupRef.current = openPopup;
 
     const onClick = (e: maplibregl.MapLayerMouseEvent) => {
       const feat = e.features?.[0];
