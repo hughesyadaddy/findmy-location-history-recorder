@@ -1,5 +1,5 @@
-import { format } from "date-fns";
 import type { TrackPoint } from "@/lib/track/filter";
+import { formatTstClock } from "@/lib/time";
 
 export function trackPointsGeoJson(
   segments: TrackPoint[][],
@@ -13,7 +13,7 @@ export function trackPointsGeoJson(
           tst: p.tst,
           acc: p.acc ?? null,
           addr: p.addr ?? "",
-          timeLabel: format(new Date(p.tst * 1000), "h:mm a"),
+          timeLabel: formatTstClock(p.tst),
         },
         geometry: {
           type: "Point",

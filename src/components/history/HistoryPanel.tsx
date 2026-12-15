@@ -12,6 +12,7 @@ import {
   formatDurationSeconds,
   formatRelativeTime,
 } from "@/lib/format";
+import { formatTstClock } from "@/lib/time";
 import { prepareTrackPoints } from "@/lib/track/filter";
 import { buildFullTimeline, type TimelineItem } from "@/lib/track/segment";
 import {
@@ -248,8 +249,7 @@ function TimelineRow({ item }: { item: TimelineItem }) {
         <p className="fmt-timeline-kind">Stop</p>
         <p className="font-medium leading-snug">{item.placeLabel}</p>
         <p className="mt-1 text-xs text-[var(--muted)]">
-          {format(new Date(item.arriveTst * 1000), "h:mm a")} –{" "}
-          {format(new Date(item.leaveTst * 1000), "h:mm a")} ·{" "}
+          {formatTstClock(item.arriveTst)} – {formatTstClock(item.leaveTst)} ·{" "}
           {formatDurationSeconds(item.leaveTst - item.arriveTst)}
         </p>
       </li>
@@ -264,8 +264,7 @@ function TimelineRow({ item }: { item: TimelineItem }) {
         {formatDurationSeconds(item.endTst - item.startTst)}
       </p>
       <p className="text-xs text-[var(--muted)]">
-        {format(new Date(item.startTst * 1000), "h:mm a")} →{" "}
-        {format(new Date(item.endTst * 1000), "h:mm a")}
+        {formatTstClock(item.startTst)} → {formatTstClock(item.endTst)}
       </p>
     </li>
   );

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { HistoryPanel } from "@/components/history/HistoryPanel";
+import { HistoryPanelErrorBoundary } from "@/components/history/HistoryPanelErrorBoundary";
 import { AppHeader } from "@/components/layout/AppHeader";
 import { BottomSheet } from "@/components/layout/BottomSheet";
 import { FloatingPanel } from "@/components/layout/FloatingPanel";
@@ -143,25 +144,33 @@ export function TrackerApp() {
               />
               <div className="min-h-0 flex-1">
                 {view === "history" && selected && people.length > 0 ? (
-                  <HistoryPanel
-                    people={people}
-                    person={selected}
-                    onPersonChange={(key) => {
-                      setSelectedKey(key);
-                      const p = people.find(
-                        (x) => deviceKey(x.username, x.device) === key,
-                      );
-                      if (p) flyToSelectionOnce(key, p.lon, p.lat);
-                    }}
+                  <HistoryPanelErrorBoundary
                     onBack={() => {
                       setView("live");
                       setHistoryOverlay(null);
                       setPlayTst(null);
                     }}
-                    onHistoryLoaded={handleHistoryLoaded}
-                    onPlayTstChange={setPlayTst}
-                    playTst={playTst}
-                  />
+                  >
+                    <HistoryPanel
+                      people={people}
+                      person={selected}
+                      onPersonChange={(key) => {
+                        setSelectedKey(key);
+                        const p = people.find(
+                          (x) => deviceKey(x.username, x.device) === key,
+                        );
+                        if (p) flyToSelectionOnce(key, p.lon, p.lat);
+                      }}
+                      onBack={() => {
+                        setView("live");
+                        setHistoryOverlay(null);
+                        setPlayTst(null);
+                      }}
+                      onHistoryLoaded={handleHistoryLoaded}
+                      onPlayTstChange={setPlayTst}
+                      playTst={playTst}
+                    />
+                  </HistoryPanelErrorBoundary>
                 ) : (
                   <>
                     {selected && (
@@ -199,25 +208,33 @@ export function TrackerApp() {
             <div className="flex-1" />
             <BottomSheet>
               {view === "history" && selected && people.length > 0 ? (
-                <HistoryPanel
-                  people={people}
-                  person={selected}
-                  onPersonChange={(key) => {
-                    setSelectedKey(key);
-                    const p = people.find(
-                      (x) => deviceKey(x.username, x.device) === key,
-                    );
-                    if (p) flyToSelectionOnce(key, p.lon, p.lat);
-                  }}
+                <HistoryPanelErrorBoundary
                   onBack={() => {
                     setView("live");
                     setHistoryOverlay(null);
                     setPlayTst(null);
                   }}
-                  onHistoryLoaded={handleHistoryLoaded}
-                  onPlayTstChange={setPlayTst}
-                  playTst={playTst}
-                />
+                >
+                  <HistoryPanel
+                    people={people}
+                    person={selected}
+                    onPersonChange={(key) => {
+                      setSelectedKey(key);
+                      const p = people.find(
+                        (x) => deviceKey(x.username, x.device) === key,
+                      );
+                      if (p) flyToSelectionOnce(key, p.lon, p.lat);
+                    }}
+                    onBack={() => {
+                      setView("live");
+                      setHistoryOverlay(null);
+                      setPlayTst(null);
+                    }}
+                    onHistoryLoaded={handleHistoryLoaded}
+                    onPlayTstChange={setPlayTst}
+                    playTst={playTst}
+                  />
+                </HistoryPanelErrorBoundary>
               ) : (
                 <>
                   {selected && (

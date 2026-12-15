@@ -1,3 +1,4 @@
+import { parseLocationsResponse } from "@/lib/api/parseLocationsResponse";
 import type { RecorderListResponse, RecorderLocation } from "@/lib/api/types";
 import { apiUrl } from "@/lib/config";
 
@@ -67,10 +68,7 @@ export const liveRecorderClient: RecorderClient = {
     };
     if (from) fields.from = from;
     if (to) fields.to = to;
-    const data = await postForm<RecorderLocation[] | RecorderLocation>(
-      "/api/0/locations",
-      fields,
-    );
-    return Array.isArray(data) ? data : [data];
+    const data = await postForm<unknown>("/api/0/locations", fields);
+    return parseLocationsResponse(data, { user, device });
   },
 };

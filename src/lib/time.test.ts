@@ -18,5 +18,7 @@ describe("formatLastSeen", () => {
     const now = Math.floor(Date.now() / 1000);
     expect(formatLastSeen(now + 600)).toBe("just now");
     expect(formatLastSeen(now - 300)).toBe("5 min ago");
+    expect(formatLastSeen(undefined)).toBe("—");
+    expect(formatLastSeen(NaN)).toBe("—");
   });
 });

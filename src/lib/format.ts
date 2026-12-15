@@ -1,11 +1,11 @@
 import { formatDuration, intervalToDuration } from "date-fns";
-import { formatLastSeen, normalizeTst } from "@/lib/time";
+import { formatLastSeen } from "@/lib/time";
 
-export function formatRelativeTime(tst: number): string {
+export function formatRelativeTime(tst: number | undefined | null): string {
   return formatLastSeen(tst);
 }
 
-export { normalizeTst, formatLastSeen };
+export { normalizeTst, formatLastSeen, formatTstClock } from "@/lib/time";
 
 export function formatDurationSeconds(seconds: number): string {
   const duration = intervalToDuration({ start: 0, end: seconds * 1000 });
