@@ -11,6 +11,7 @@ const shotsDir = path.join(__dirname, "../docs/screenshots");
 const MIME = {
   ".html": "text/html",
   ".js": "text/javascript",
+  ".mjs": "text/javascript",
   ".css": "text/css",
   ".json": "application/json",
   ".png": "image/png",
@@ -28,7 +29,9 @@ function serve(dir, port) {
       try {
         const data = await readFile(filePath);
         const ext = path.extname(filePath);
-        res.writeHead(200, { "Content-Type": MIME[ext] ?? "application/octet-stream" });
+        res.writeHead(200, {
+          "Content-Type": MIME[ext] ?? "application/octet-stream",
+        });
         res.end(data);
       } catch {
         try {
@@ -45,75 +48,90 @@ function serve(dir, port) {
   });
 }
 
+async function waitForMap(page) {
+  await page.waitForSelector(".maplibregl-canvas", { timeout: 60_000 });
+  await page.waitForSelector("[data-map-ready='true']", { timeout: 90_000 });
+  await page.waitForTimeout(2000);
+}
+
+const AVERY_KEY = encodeURIComponent("friend01/findmy");
 const server = await serve(outDir, 4173);
 const base = "http://127.0.0.1:4173/?mock=1";
 
 const desktop = await chromium.launch();
-const page = await desktop.newPage({ viewport: { width: 1400, height: 900 } });
+const page = await desktop.newPage({ viewport: { width: 1440, height: 900 } });
 
 await page.goto(base, { waitUntil: "load", timeout: 60_000 });
-await page.waitForSelector(".maplibregl-canvas", { timeout: 60_000 });
-await page.waitForTimeout(5000);
+await waitForMap(page);
+await page.getByRole("listbox", { name: "People" }).waitFor({ timeout: 30_000 });
 
 await page.screenshot({
   path: path.join(shotsDir, "desktop-live-zoomed-out.png"),
-  fullPage: false,
 });
 
 await page.getByRole("button", { name: "Fit all" }).click();
-await page.waitForTimeout(1500);
+await page.waitForTimeout(1200);
 
-const mapCanvas = page.locator(".maplibregl-canvas").first();
-if (await mapCanvas.count()) {
-  const box = await mapCanvas.boundingBox();
-  if (box) {
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    for (let i = 0; i < 4; i++) {
-      await page.mouse.wheel(0, -400);
-      await page.waitForTimeout(400);
-    }
+const canvas = page.locator(".maplibregl-canvas").first();
+const box = await canvas.boundingBox();
+if (box) {
+  await page.mouse.move(box.x + box.width * 0.45, box.y + box.height * 0.45);
+  for (let i = 0; i < 5; i++) {
+    await page.mouse.wheel(0, -500);
+    await page.waitForTimeout(350);
   }
 }
-
+await page.waitForTimeout(800);
 await page.screenshot({
   path: path.join(shotsDir, "desktop-cluster-split.png"),
-  fullPage: false,
 });
 
-await page.getByPlaceholder("Search by name…").fill("Avery");
-await page.waitForTimeout(300);
-await page.getByRole("option").first().click();
-await page.waitForTimeout(2000);
-
+await page.goto(`${base}&select=${AVERY_KEY}`, {
+  waitUntil: "load",
+  timeout: 60_000,
+});
+await waitForMap(page);
+await page.waitForSelector("text=Avery Rivera", { timeout: 30_000 });
+await page.waitForTimeout(600);
 await page.screenshot({
   path: path.join(shotsDir, "desktop-profile.png"),
-  fullPage: false,
 });
 
-await page.getByRole("button", { name: "View history" }).click();
-await page.waitForTimeout(3000);
-
+await page.goto(`${base}&select=${AVERY_KEY}&view=history`, {
+  waitUntil: "load",
+  timeout: 60_000,
+});
+await waitForMap(page);
+await page.waitForSelector("[data-history-ready='true']", { timeout: 60_000 });
+await page.waitForTimeout(800);
+await page.getByRole("button", { name: /Play/ }).click();
+await page.waitForTimeout(1800);
 await page.screenshot({
   path: path.join(shotsDir, "desktop-history-timeline.png"),
-  fullPage: false,
 });
 
-await page.getByRole("button", { name: "Play" }).click();
-await page.waitForTimeout(1000);
+await page.emulateMedia({ colorScheme: "dark" });
+await page.evaluate(() => {
+  window
+    .matchMedia("(prefers-color-scheme: dark)")
+    .dispatchEvent(new Event("change"));
+});
+await page.waitForTimeout(5000);
+await page.screenshot({
+  path: path.join(shotsDir, "desktop-dark-mode.png"),
+});
 
 await desktop.close();
 
 const iphone = devices["iPhone 13"];
 const mobile = await chromium.launch();
 const mpage = await mobile.newPage({ ...iphone });
-
+await mpage.emulateMedia({ colorScheme: "light" });
 await mpage.goto(base, { waitUntil: "load", timeout: 60_000 });
-await mpage.waitForSelector(".maplibregl-canvas", { timeout: 60_000 });
-await mpage.waitForTimeout(5000);
-
+await waitForMap(mpage);
+await mpage.waitForTimeout(1200);
 await mpage.screenshot({
   path: path.join(shotsDir, "mobile-bottom-sheet.png"),
-  fullPage: false,
 });
 
 await mobile.close();

@@ -48,6 +48,11 @@ NEXT_PUBLIC_BASE_PATH=/tracker npm run build
 Serve `out/` at `/`, proxy API and WebSocket to Recorder, keep the stock UI at `/map` during transition:
 
 ```caddyfile
+{
+	# MapLibre worker (module JS)
+	mime .js application/javascript
+}
+
 findmy.example.com {
 	encode gzip zstd
 

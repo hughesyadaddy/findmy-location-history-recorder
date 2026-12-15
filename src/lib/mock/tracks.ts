@@ -10,7 +10,7 @@ const MOCK_ADDRESSES = [
 ];
 
 function seededRandom(seed: number): () => number {
-  let s = seed;
+  let s = (Math.abs(Math.floor(seed)) % 2147483646) + 1;
   return () => {
     s = (s * 16807) % 2147483647;
     return (s - 1) / 2147483646;
@@ -35,7 +35,11 @@ export function generateMockTrack(
   let mode: "stop" | "trip" = "stop";
   let modeUntil = fromTst + 3600 + rand() * 7200;
 
-  while (tst < toTst) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const effectiveNow = Math.max(nowSec, fromTst + 9 * 3600);
+  const endTst = Math.min(toTst, effectiveNow);
+
+  while (tst < endTst) {
     if (tst > modeUntil) {
       mode = mode === "stop" ? "trip" : "stop";
       modeUntil = tst + (mode === "stop" ? 3600 + rand() * 14_000 : 900 + rand() * 3600);
@@ -57,7 +61,7 @@ export function generateMockTrack(
       tst += gap;
     }
 
-    if (tst > toTst) break;
+    if (tst > endTst) break;
 
     points.push({
       _type: "location",

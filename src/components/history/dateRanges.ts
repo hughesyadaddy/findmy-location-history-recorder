@@ -2,7 +2,10 @@ import { endOfDay, format, startOfDay, subDays } from "date-fns";
 
 export type RangePreset = "today" | "yesterday" | "last7" | "custom";
 
-export function presetRange(preset: RangePreset): { from: Date; to: Date } {
+export function presetRange(
+  preset: RangePreset,
+  customDate?: string,
+): { from: Date; to: Date } {
   const now = new Date();
   if (preset === "today") {
     return { from: startOfDay(now), to: endOfDay(now) };
@@ -13,6 +16,10 @@ export function presetRange(preset: RangePreset): { from: Date; to: Date } {
   }
   if (preset === "last7") {
     return { from: startOfDay(subDays(now, 6)), to: endOfDay(now) };
+  }
+  if (preset === "custom" && customDate) {
+    const d = new Date(`${customDate}T12:00:00`);
+    return { from: startOfDay(d), to: endOfDay(d) };
   }
   return { from: startOfDay(now), to: endOfDay(now) };
 }

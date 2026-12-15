@@ -4,7 +4,9 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "prebuild": "cp node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs public/maplibre-gl-worker.js",
     "build": "next build",
+    "verify:tiles": "node scripts/verify-tiles.mjs",
     "start": "next start",
     "lint": "next lint",
     "test": "vitest run",

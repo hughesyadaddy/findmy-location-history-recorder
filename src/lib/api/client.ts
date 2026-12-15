@@ -1,5 +1,6 @@
 import type { RecorderClient } from "@/lib/api/recorder";
 import { liveRecorderClient } from "@/lib/api/recorder";
+import { isMockEnabled } from "@/lib/config";
 import {
   getMockLast,
   getMockLocations,
@@ -20,4 +21,9 @@ export const mockRecorderClient: RecorderClient = {
 
 export function getRecorderClient(mock: boolean): RecorderClient {
   return mock ? mockRecorderClient : liveRecorderClient;
+}
+
+/** Prefer this in fetch paths so `?mock=1` works without waiting on React state. */
+export function resolveRecorderClient(): RecorderClient {
+  return isMockEnabled() ? mockRecorderClient : liveRecorderClient;
 }

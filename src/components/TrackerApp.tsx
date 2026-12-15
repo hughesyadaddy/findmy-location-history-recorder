@@ -1,15 +1,25 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { HistoryView } from "@/components/history/HistoryView";
+import { HistoryPanel } from "@/components/history/HistoryPanel";
+import { AppHeader } from "@/components/layout/AppHeader";
 import { BottomSheet } from "@/components/layout/BottomSheet";
-import { LiveMap, type LiveMapHandle } from "@/components/map/LiveMap";
+import { FloatingPanel } from "@/components/layout/FloatingPanel";
+import {
+  TrackerMap,
+  type TrackerMapHandle,
+  type HistoryOverlay,
+} from "@/components/map/TrackerMap";
 import { PeopleList } from "@/components/people/PeopleList";
 import { ProfileCard } from "@/components/people/ProfileCard";
-import { getRecorderClient } from "@/lib/api/client";
+import { resolveRecorderClient } from "@/lib/api/client";
 import type { RecorderLocation } from "@/lib/api/types";
 import { deviceKey } from "@/lib/api/types";
-import { DEVICE_NAME, isMockEnabled, POLL_INTERVAL_MS } from "@/lib/config";
+import {
+  DEVICE_NAME,
+  isMockEnabled,
+  POLL_INTERVAL_MS,
+} from "@/lib/config";
 import { createLiveUpdates } from "@/lib/live/websocket";
 import { resetMockStore } from "@/lib/mock/store";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -17,42 +27,49 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 type View = "live" | "history";
 
 export function TrackerApp() {
-  const [mock, setMock] = useState(
-    () => process.env.NEXT_PUBLIC_USE_MOCK === "1",
+  const [mock, setMock] = useState(false);
+  const isDesktop = useMediaQuery("(min-width: 768px)");
+
+  const [people, setPeople] = useState<RecorderLocation[]>([]);
+  const [selectedKey, setSelectedKey] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    return new URLSearchParams(window.location.search).get("select");
+  });
+  const [query, setQuery] = useState("");
+  const [view, setView] = useState<View>(() => {
+    if (typeof window === "undefined") return "live";
+    const sp = new URLSearchParams(window.location.search);
+    return sp.get("view") === "history" && sp.get("select") ? "history" : "live";
+  });
+  const [historyOverlay, setHistoryOverlay] = useState<HistoryOverlay | null>(
+    null,
   );
+  const [playTst, setPlayTst] = useState<number | null>(null);
+  const mapHandle = useRef<TrackerMapHandle | null>(null);
+
+  const refresh = useCallback(async () => {
+    const data = await resolveRecorderClient().fetchLast();
+    const filtered = data.filter((p) => p.device === DEVICE_NAME);
+    setPeople(filtered);
+    return filtered;
+  }, []);
 
   useEffect(() => {
     const enabled = isMockEnabled();
     setMock(enabled);
-    if (enabled) {
-      resetMockStore();
-      void refresh();
-    }
+    if (enabled) resetMockStore();
+    void refresh().then((rows) => {
+      const sp = new URLSearchParams(window.location.search);
+      const select = sp.get("select") ?? selectedKey;
+      const viewParam = sp.get("view");
+      if (select) {
+        setSelectedKey(select);
+        const p = rows.find((x) => deviceKey(x.username, x.device) === select);
+        if (p) mapHandle.current?.flyTo(p.lon, p.lat);
+      }
+      if (viewParam === "history" && select) setView("history");
+    });
   }, [refresh]);
-
-  const client = useMemo(() => getRecorderClient(mock), [mock]);
-  const isDesktop = useMediaQuery("(min-width: 768px)");
-
-  const [people, setPeople] = useState<RecorderLocation[]>([]);
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [view, setView] = useState<View>("live");
-  const [panelOpen, setPanelOpen] = useState(true);
-  const mapHandle = useRef<LiveMapHandle | null>(null);
-
-  const selected = useMemo(
-    () =>
-      people.find((p) => deviceKey(p.username, p.device) === selectedKey) ??
-      null,
-    [people, selectedKey],
-  );
-
-  const refresh = useCallback(async () => {
-    const data = await client.fetchLast();
-    const filtered = data.filter((p) => p.device === DEVICE_NAME);
-    setPeople(filtered);
-    return filtered;
-  }, [client]);
 
   useEffect(() => {
     const live = createLiveUpdates(mock, (locs) => {
@@ -61,10 +78,8 @@ export function TrackerApp() {
           prev.map((p) => [deviceKey(p.username, p.device), p]),
         );
         for (const loc of locs) {
-          map.set(deviceKey(loc.username, loc.device), {
-            ...map.get(deviceKey(loc.username, loc.device)),
-            ...loc,
-          });
+          const key = deviceKey(loc.username, loc.device);
+          map.set(key, { ...map.get(key), ...loc });
         }
         return Array.from(map.values());
       });
@@ -73,85 +88,151 @@ export function TrackerApp() {
     return () => live.stop();
   }, [mock, refresh]);
 
-  const selectPerson = useCallback((key: string) => {
-    setSelectedKey(key);
-    setPanelOpen(true);
-    const p = people.find((x) => deviceKey(x.username, x.device) === key);
-    if (p) mapHandle.current?.flyTo(p.lon, p.lat);
-  }, [people]);
+  const selected = useMemo(
+    () =>
+      people.find((p) => deviceKey(p.username, p.device) === selectedKey) ??
+      null,
+    [people, selectedKey],
+  );
 
-  const panelContent =
-    view === "history" && selected ? (
-      <HistoryView
-        client={client}
-        people={people}
-        person={selected}
-        onPersonChange={(key) => {
-          setSelectedKey(key);
-          const p = people.find((x) => deviceKey(x.username, x.device) === key);
-          if (p) mapHandle.current?.flyTo(p.lon, p.lat);
-        }}
-        onBack={() => setView("live")}
-      />
-    ) : (
-      <div className="flex h-full flex-col">
-        <div className="flex items-center justify-between border-b border-[var(--border)] p-3">
-          <h1 className="text-base font-semibold">People</h1>
-          <button
-            type="button"
-            className="rounded-lg px-2 py-1 text-xs font-medium text-[var(--accent)]"
-            onClick={() => mapHandle.current?.fitAll(people)}
-          >
-            Fit all
-          </button>
-        </div>
-        <div className="min-h-0 flex-1">
-          <PeopleList
-            people={people}
-            selectedKey={selectedKey}
-            query={query}
-            onQueryChange={setQuery}
-            onSelect={selectPerson}
-          />
-        </div>
-        {selected && (
-          <div className="border-t border-[var(--border)] p-3">
-            <ProfileCard
-              person={selected}
-              onShowHistory={() => setView("history")}
-              onClose={() => setSelectedKey(null)}
-            />
-          </div>
-        )}
-      </div>
-    );
+  const selectPerson = useCallback(
+    (key: string) => {
+      setSelectedKey(key);
+      const p = people.find((x) => deviceKey(x.username, x.device) === key);
+      if (p) mapHandle.current?.flyTo(p.lon, p.lat);
+    },
+    [people],
+  );
+
+  const handleHistoryLoaded = useCallback((overlay: HistoryOverlay | null) => {
+    setHistoryOverlay(overlay);
+    if (overlay) mapHandle.current?.fitTrack(overlay.segments);
+  }, []);
+
+  const historyForMap = useMemo(() => {
+    if (view !== "history" || !historyOverlay) return null;
+    return { segments: historyOverlay.segments, playTst };
+  }, [view, historyOverlay, playTst]);
 
   return (
-    <div className="relative h-[100dvh] w-full overflow-hidden bg-[var(--bg)]">
-      <LiveMap
+    <div className="relative h-[100dvh] w-full overflow-hidden">
+      <div className="absolute inset-0 z-0">
+        <TrackerMap
         locations={people}
         selectedKey={selectedKey}
         onSelect={selectPerson}
         mapRef={mapHandle}
+        historyMode={view === "history"}
+        history={historyForMap}
       />
+      </div>
 
-      {mock && (
-        <div className="absolute left-2 top-2 z-10 rounded-md bg-amber-500/90 px-2 py-1 text-xs font-medium text-black">
-          Mock data
-        </div>
-      )}
-
-      {isDesktop ? (
-        <aside
-          className={`absolute bottom-0 right-0 top-0 z-10 w-full max-w-md border-l border-[var(--border)] bg-[var(--surface)] shadow-xl transition-transform ${
-            panelOpen ? "translate-x-0" : "translate-x-full"
-          }`}
-        >
-          {panelContent}
-        </aside>
-      ) : (
-        <BottomSheet>{panelContent}</BottomSheet>
-      )}
+      <div className="pointer-events-none absolute inset-0 z-20 flex flex-col">
+        {isDesktop ? (
+          <div className="flex min-h-0 flex-1 justify-end p-4 pt-3">
+            <FloatingPanel className="h-full max-h-full w-full max-w-[400px] min-h-0">
+              <AppHeader
+                mock={mock}
+                onFitAll={() => mapHandle.current?.fitAll(people)}
+              />
+              <div className="min-h-0 flex-1">
+                {view === "history" && selected && people.length > 0 ? (
+                  <HistoryPanel
+                    people={people}
+                    person={selected}
+                    onPersonChange={(key) => {
+                      setSelectedKey(key);
+                      const p = people.find(
+                        (x) => deviceKey(x.username, x.device) === key,
+                      );
+                      if (p) mapHandle.current?.flyTo(p.lon, p.lat);
+                    }}
+                    onBack={() => {
+                      setView("live");
+                      setHistoryOverlay(null);
+                      setPlayTst(null);
+                    }}
+                    onHistoryLoaded={handleHistoryLoaded}
+                    onPlayTstChange={setPlayTst}
+                    playTst={playTst}
+                  />
+                ) : (
+                  <>
+                    {selected && (
+                      <div className="border-b border-[var(--border)] p-3">
+                        <ProfileCard
+                          person={selected}
+                          onShowHistory={() => setView("history")}
+                          onClose={() => setSelectedKey(null)}
+                        />
+                      </div>
+                    )}
+                    <PeopleList
+                      people={people}
+                      selectedKey={selectedKey}
+                      query={query}
+                      onQueryChange={setQuery}
+                      onSelect={selectPerson}
+                    />
+                  </>
+                )}
+              </div>
+            </FloatingPanel>
+          </div>
+        ) : (
+          <>
+            <div className="p-3">
+              <AppHeader
+                mock={mock}
+                onFitAll={() => mapHandle.current?.fitAll(people)}
+              />
+            </div>
+            <div className="flex-1" />
+            <BottomSheet>
+              {view === "history" && selected && people.length > 0 ? (
+                <HistoryPanel
+                  people={people}
+                  person={selected}
+                  onPersonChange={(key) => {
+                    setSelectedKey(key);
+                    const p = people.find(
+                      (x) => deviceKey(x.username, x.device) === key,
+                    );
+                    if (p) mapHandle.current?.flyTo(p.lon, p.lat);
+                  }}
+                  onBack={() => {
+                    setView("live");
+                    setHistoryOverlay(null);
+                    setPlayTst(null);
+                  }}
+                  onHistoryLoaded={handleHistoryLoaded}
+                  onPlayTstChange={setPlayTst}
+                  playTst={playTst}
+                />
+              ) : (
+                <>
+                  {selected && (
+                    <div className="border-b border-[var(--border)] p-3">
+                      <ProfileCard
+                        person={selected}
+                        onShowHistory={() => setView("history")}
+                        onClose={() => setSelectedKey(null)}
+                      />
+                    </div>
+                  )}
+                  <PeopleList
+                    people={people}
+                    selectedKey={selectedKey}
+                    query={query}
+                    onQueryChange={setQuery}
+                    onSelect={selectPerson}
+                  />
+                </>
+              )}
+            </BottomSheet>
+          </>
+        )}
+      </div>
     </div>
   );
 }

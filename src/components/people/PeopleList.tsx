@@ -28,20 +28,20 @@ export function PeopleList({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="border-b border-[var(--border)] p-3">
+      <div className="border-b border-[var(--border)] px-4 py-3">
         <label className="sr-only" htmlFor="people-search">
           Search people
         </label>
         <input
           id="people-search"
           type="search"
-          placeholder="Search by name…"
+          placeholder="Search by name"
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
-          className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] px-3 py-2 text-sm outline-none ring-[var(--accent)] focus:ring-2"
+          className="fmt-search"
         />
       </div>
-      <ul className="flex-1 overflow-y-auto" role="listbox" aria-label="People">
+      <ul className="fmt-scroll flex-1 list-none" role="listbox" aria-label="People">
         {filtered.map((p) => {
           const key = deviceKey(p.username, p.device);
           const selected = selectedKey === key;
@@ -53,30 +53,30 @@ export function PeopleList({
                 aria-selected={selected}
                 onClick={() => onSelect(key)}
                 className={clsx(
-                  "flex w-full items-start gap-3 border-b border-[var(--border)] px-3 py-3 text-left transition-colors",
+                  "flex w-full items-center gap-3 px-4 py-3 text-left transition-colors",
                   selected
                     ? "bg-[var(--accent-muted)]"
-                    : "hover:bg-[var(--surface-elevated)]",
+                    : "hover:bg-[var(--surface-hover)]",
                 )}
               >
-                <Avatar name={displayName(p)} face={p.face} size={44} />
+                <Avatar name={displayName(p)} face={p.face} size={48} />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate font-medium">{displayName(p)}</div>
-                  <div className="text-xs text-[var(--muted)]">
+                  <p className="truncate font-medium">{displayName(p)}</p>
+                  <p className="text-sm text-[var(--muted)]">
                     {formatRelativeTime(p.tst)}
-                  </div>
-                  {p.batt !== undefined && (
-                    <div className="text-xs text-[var(--muted)]">
-                      Battery {p.batt}%
-                    </div>
-                  )}
-                  {p.addr && (
-                    <div className="mt-0.5 truncate text-xs text-[var(--muted)]">
-                      {p.addr}
-                    </div>
-                  )}
+                  </p>
                 </div>
+                {p.batt !== undefined && (
+                  <span className="text-xs font-medium text-[var(--muted)]">
+                    {p.batt}%
+                  </span>
+                )}
               </button>
+              {p.addr && (
+                <p className="truncate px-4 pb-2 pl-[4.25rem] text-xs text-[var(--muted)]">
+                  {p.addr}
+                </p>
+              )}
             </li>
           );
         })}

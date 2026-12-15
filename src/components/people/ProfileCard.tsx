@@ -16,37 +16,42 @@ export function ProfileCard({
 }) {
   const name = displayName(person);
   return (
-    <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] p-4 shadow-lg">
-      <div className="flex items-start gap-3">
-        <Avatar name={name} face={person.face} size={56} />
+    <article className="fmt-profile-card">
+      <div className="flex gap-3">
+        <Avatar name={name} face={person.face} size={64} />
         <div className="min-w-0 flex-1">
-          <h2 className="text-lg font-semibold">{name}</h2>
-          <p className="text-sm text-[var(--muted)]">
-            Updated {formatRelativeTime(person.tst)}
+          <div className="flex items-start justify-between gap-2">
+            <h2 className="truncate text-lg font-semibold tracking-tight">
+              {name}
+            </h2>
+            <button
+              type="button"
+              onClick={onClose}
+              className="fmt-icon-btn shrink-0"
+              aria-label="Close"
+            >
+              ✕
+            </button>
+          </div>
+          <p className="mt-0.5 text-sm text-[var(--muted)]">
+            {formatRelativeTime(person.tst)}
           </p>
           {person.batt !== undefined && (
-            <p className="text-sm text-[var(--muted)]">Battery {person.batt}%</p>
+            <p className="mt-1 text-sm">
+              <span className="text-[var(--muted)]">Battery</span>{" "}
+              <span className="font-medium">{person.batt}%</span>
+            </p>
           )}
           {person.addr && (
-            <p className="mt-1 text-sm text-[var(--muted)]">{person.addr}</p>
+            <p className="mt-1 line-clamp-2 text-sm leading-snug text-[var(--muted)]">
+              {person.addr}
+            </p>
           )}
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-lg px-2 py-1 text-sm text-[var(--muted)] hover:bg-[var(--surface)]"
-          aria-label="Close profile"
-        >
-          ✕
-        </button>
       </div>
-      <button
-        type="button"
-        onClick={onShowHistory}
-        className="mt-4 w-full rounded-lg bg-[var(--accent)] px-3 py-2 text-sm font-medium text-[var(--accent-on)]"
-      >
+      <button type="button" onClick={onShowHistory} className="fmt-primary-btn mt-4 w-full">
         View history
       </button>
-    </div>
+    </article>
   );
 }
