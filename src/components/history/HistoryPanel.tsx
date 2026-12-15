@@ -16,9 +16,9 @@ import { formatTstClock } from "@/lib/time";
 import { prepareTrackPoints } from "@/lib/track/filter";
 import { buildFullTimeline, type TimelineItem } from "@/lib/track/segment";
 import {
-  presetRange,
+  filterLocationsToRange,
+  presetHistoryRange,
   type RangePreset,
-  toRecorderDateParam,
 } from "@/components/history/dateRanges";
 import type { HistoryOverlay } from "@/components/map/TrackerMap";
 
@@ -49,21 +49,22 @@ export function HistoryPanel({
   const [points, setPoints] = useState<RecorderLocation[]>([]);
   const playRef = useRef<number | null>(null);
 
-  const range = useMemo(() => presetRange(preset, customDate), [preset, customDate]);
+  const range = useMemo(
+    () => presetHistoryRange(preset, customDate),
+    [preset, customDate],
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const from = toRecorderDateParam(range.from);
-      const to = toRecorderDateParam(range.to);
       const data = await getRecorderClient(isMockEnabled()).fetchLocations({
         user: person.username,
         device: person.device,
-        from,
-        to,
+        from: range.apiFrom,
+        to: range.apiTo,
         format: "json",
       });
-      setPoints(data);
+      setPoints(filterLocationsToRange(data, range));
       if (data.length) onPlayTstChange(data[0].tst);
     } catch {
       setPoints([]);

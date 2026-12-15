@@ -4,6 +4,7 @@ import { generateFaceBase64 } from "@/lib/mock/avatar";
 import { mockFullName, mockUserAlias } from "@/lib/mock/names";
 import { generateMockTrack } from "@/lib/mock/tracks";
 import { format } from "date-fns";
+import { parseRecorderBoundParam } from "@/lib/history/recorderTimeParam";
 
 const PEOPLE_COUNT = 50;
 
@@ -150,8 +151,12 @@ export function getMockLocations(
   const person = people.find((p) => p.user === user && p.device === device);
   if (!person) return [];
 
-  const fromTst = from ? parseDayParam(from) : parseDayParam(dayKey(new Date()));
-  const toTst = to ? parseDayParam(to, true) : parseDayParam(dayKey(new Date()), true);
+  const fromTst = from
+    ? parseRecorderBoundParam(from)
+    : parseDayParam(dayKey(new Date()));
+  const toTstExclusive = to
+    ? parseRecorderBoundParam(to)
+    : parseDayParam(dayKey(new Date()), true) + 1;
 
   const merged: RecorderLocation[] = [];
   for (const points of person.history.values()) {
@@ -159,7 +164,7 @@ export function getMockLocations(
   }
 
   const uniq = merged
-    .filter((p) => p.tst >= fromTst && p.tst <= toTst)
+    .filter((p) => p.tst >= fromTst && p.tst < toTstExclusive)
     .sort((a, b) => a.tst - b.tst);
 
   if (uniq.length) return uniq;

@@ -1,7 +1,8 @@
-import { endOfDay, format, startOfDay, subDays } from "date-fns";
+import { endOfDay, startOfDay, subDays } from "date-fns";
 
 export type RangePreset = "today" | "yesterday" | "last7" | "custom";
 
+/** @deprecated use presetHistoryRange for history API */
 export function presetRange(
   preset: RangePreset,
   customDate?: string,
@@ -24,6 +25,9 @@ export function presetRange(
   return { from: startOfDay(now), to: endOfDay(now) };
 }
 
-export function toRecorderDateParam(d: Date): string {
-  return format(d, "yyyy-MM-dd");
-}
+export {
+  presetHistoryRange,
+  filterLocationsToRange,
+  type HistoryLocalRange,
+} from "@/lib/history/localHistoryRange";
+export { toRecorderUtcParam } from "@/lib/history/recorderTimeParam";
