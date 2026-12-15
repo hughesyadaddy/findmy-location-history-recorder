@@ -103,8 +103,9 @@ await page.goto(`${base}&select=${AVERY}&view=history`, {
 });
 await waitForMap(page);
 await page.waitForSelector("[data-history-ready='true']", { timeout: 60_000 });
-await zoomMap(page, 10);
-await page.waitForTimeout(800);
+await page.waitForTimeout(2500);
+await zoomMap(page, 12);
+await page.waitForTimeout(3500);
 await page.screenshot({
   path: path.join(artifactsDir, "pass3-history-time-labels.png"),
 });
