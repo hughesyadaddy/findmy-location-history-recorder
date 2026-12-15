@@ -14,7 +14,10 @@ import {
 } from "@/lib/format";
 import { formatTstClock } from "@/lib/time";
 import { prepareTrackPoints } from "@/lib/track/filter";
-import { buildFullTimeline, type TimelineItem } from "@/lib/track/segment";
+import {
+  buildHistoryTimeline,
+  type TimelineItem,
+} from "@/lib/track/segment";
 import {
   filterLocationsToRange,
   presetHistoryRange,
@@ -77,23 +80,29 @@ export function HistoryPanel({
     void load();
   }, [load]);
 
-  const { segments, filteredCount } = useMemo(
+  const { points: trackPoints, legs, filteredCount } = useMemo(
     () => prepareTrackPoints(points),
     [points],
   );
 
-  const timelines = useMemo(() => buildFullTimeline(segments), [segments]);
-  const flatPoints = useMemo(() => segments.flat(), [segments]);
+  const timeline = useMemo(
+    () => buildHistoryTimeline(trackPoints),
+    [trackPoints],
+  );
 
   useEffect(() => {
-    if (!segments.length || !flatPoints.length) {
+    if (!trackPoints.length) {
       onHistoryLoaded(null);
       return;
     }
-    onHistoryLoaded({ segments, playTst: playTst ?? flatPoints[0].tst });
+    onHistoryLoaded({
+      points: trackPoints,
+      legs,
+      playTst: playTst ?? trackPoints[0].tst,
+    });
     // playTst updates are merged in parent; only refresh overlay when track changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [segments, flatPoints.length]);
+  }, [trackPoints, legs]);
 
   useEffect(
     () => () => {
@@ -103,9 +112,9 @@ export function HistoryPanel({
   );
 
   const play = () => {
-    if (!flatPoints.length || playTst === null) return;
+    if (!trackPoints.length || playTst === null) return;
     const start = playTst;
-    const end = flatPoints[flatPoints.length - 1].tst;
+    const end = trackPoints[trackPoints.length - 1].tst;
     const t0 = performance.now();
     const durationMs = Math.min(45_000, Math.max(8000, (end - start) * 60));
 
@@ -120,7 +129,7 @@ export function HistoryPanel({
 
   const name = displayName(person);
 
-  const historyReady = !loading && flatPoints.length > 0;
+  const historyReady = !loading && trackPoints.length > 0;
 
   return (
     <div
@@ -203,20 +212,20 @@ export function HistoryPanel({
           <input
             type="range"
             className="min-w-0 flex-1 accent-[var(--accent)]"
-            min={flatPoints[0]?.tst ?? 0}
-            max={flatPoints[flatPoints.length - 1]?.tst ?? 1}
-            value={playTst ?? flatPoints[0]?.tst ?? 0}
-            disabled={!flatPoints.length}
+            min={trackPoints[0]?.tst ?? 0}
+            max={trackPoints[trackPoints.length - 1]?.tst ?? 1}
+            value={playTst ?? trackPoints[0]?.tst ?? 0}
+            disabled={!trackPoints.length}
             onChange={(e) => onPlayTstChange(Number(e.target.value))}
             aria-label="Playback position"
           />
         </div>
         <p className="mt-2 text-xs text-[var(--muted)]">
           {loading && "Loading track…"}
-          {!loading && !flatPoints.length && "No track points for this range."}
-          {!loading && flatPoints.length > 0 && (
+          {!loading && !trackPoints.length && "No track points for this range."}
+          {!loading && trackPoints.length > 0 && (
             <>
-              {flatPoints.length} points
+              {trackPoints.length} points
               {filteredCount > 0 && ` · dropped ${filteredCount} inaccurate`}
               {" · "}
               {formatRelativeTime(person.tst)}
@@ -226,17 +235,8 @@ export function HistoryPanel({
       </div>
 
       <ol className="fmt-scroll flex-1 list-none space-y-0 px-3 py-3">
-        {timelines.map((seg, segIdx) => (
-          <li key={seg.segmentIndex}>
-            {segIdx > 0 && (
-              <div className="fmt-gap-banner">
-                Signal gap (&gt; 30 min)
-              </div>
-            )}
-            {seg.items.map((item) => (
-              <TimelineRow key={item.id} item={item} />
-            ))}
-          </li>
+        {timeline.map((item) => (
+          <TimelineRow key={item.id} item={item} />
         ))}
       </ol>
     </div>
@@ -247,18 +247,30 @@ function TimelineRow({ item }: { item: TimelineItem }) {
   if (item.kind === "stop") {
     return (
       <li className="fmt-timeline-card mb-2">
-        <p className="fmt-timeline-kind">Stop</p>
-        <p className="font-medium leading-snug">{item.placeLabel}</p>
-        <p className="mt-1 text-xs text-[var(--muted)]">
-          {formatTstClock(item.arriveTst)} – {formatTstClock(item.leaveTst)} ·{" "}
+        <p className="text-sm font-medium leading-snug">
+          Stop · {formatTstClock(item.arriveTst)} –{" "}
+          {formatTstClock(item.leaveTst)} ·{" "}
           {formatDurationSeconds(item.leaveTst - item.arriveTst)}
+        </p>
+        <p className="mt-1 text-xs text-[var(--muted)]">{item.placeLabel}</p>
+      </li>
+    );
+  }
+
+  if (item.kind === "signalGap") {
+    return (
+      <li className="fmt-timeline-card mb-2 border-dashed py-2">
+        <p className="text-sm text-[var(--muted)]">
+          No signal {formatTstClock(item.startTst)}–
+          {formatTstClock(item.endTst)} · moved{" "}
+          {formatDistanceMeters(item.distanceM)}
         </p>
       </li>
     );
   }
 
   return (
-    <li className="fmt-timeline-card mb-2 border-dashed">
+    <li className="fmt-timeline-card mb-2">
       <p className="fmt-timeline-kind">Trip</p>
       <p className="text-sm font-medium">
         {formatDistanceMeters(item.distanceM)} ·{" "}

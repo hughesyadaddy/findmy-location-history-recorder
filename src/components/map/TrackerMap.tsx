@@ -14,9 +14,11 @@ import { faceDataUrl } from "@/lib/format";
 import { formatRelativeTime } from "@/lib/format";
 import { createMap } from "@/lib/map/createMap";
 import {
-  segmentsFingerprint,
+  trackFingerprint,
+  trackLegsGeoJson,
   trackPointsGeoJson,
 } from "@/lib/map/historyPointsGeoJson";
+import type { TrackLeg } from "@/lib/track/gaps";
 import { smoothTowards } from "@/lib/map/interpolate";
 import { spreadCoincident, type SpreadLocation } from "@/lib/map/spread";
 import type { TrackPoint } from "@/lib/track/filter";
@@ -31,7 +33,7 @@ export interface HistoryRenderStats {
 export interface TrackerMapHandle {
   flyTo: (lon: number, lat: number, zoom?: number) => void;
   fitAll: (locations: RecorderLocation[]) => void;
-  fitTrack: (segments: TrackPoint[][]) => void;
+  fitTrack: (points: TrackPoint[]) => void;
   /** Center history track at label-friendly zoom (no animation). */
   focusHistoryTrack: (zoom?: number) => void;
   waitMapIdle: () => Promise<void>;
@@ -40,7 +42,8 @@ export interface TrackerMapHandle {
 }
 
 export type HistoryOverlay = {
-  segments: TrackPoint[][];
+  points: TrackPoint[];
+  legs: TrackLeg[];
   playTst: number | null;
 };
 
@@ -66,6 +69,8 @@ type PinProps = {
 
 const TRACK_SOURCE = "fmt-track";
 const TRACK_LAYER = "fmt-track-line";
+const TRACK_DASHED_SOURCE = "fmt-track-dashed";
+const TRACK_DASHED_LAYER = "fmt-track-dashed-line";
 const TRACK_POINTS_SOURCE = "fmt-track-points";
 const TRACK_DOTS_LAYER = "fmt-track-dots";
 const TRACK_LABELS_LAYER = "fmt-track-labels";
@@ -163,14 +168,24 @@ export function TrackerMap({
     map.fitBounds(bounds, { padding: { top: 80, bottom: 120, left: 48, right: 400 }, maxZoom: 11, duration: 900 });
   }, [flyTo]);
 
-  const fitTrack = useCallback((segments: TrackPoint[][]) => {
-    const map = mapInstance.current;
-    const flat = segments.flat();
-    if (!map || flat.length === 0) return;
-    const bounds = new maplibregl.LngLatBounds();
-    flat.forEach((p) => bounds.extend([p.lon, p.lat]));
-    map.fitBounds(bounds, { padding: { top: 72, bottom: 200, left: 56, right: 400 }, maxZoom: 14, duration: 900 });
-  }, []);
+  const fitTrack = useCallback(
+    (points: TrackPoint[]) => {
+      const map = mapInstance.current;
+      if (!map || points.length === 0) return;
+      if (points.length === 1) {
+        flyTo(points[0].lon, points[0].lat, 15);
+        return;
+      }
+      const bounds = new maplibregl.LngLatBounds();
+      points.forEach((p) => bounds.extend([p.lon, p.lat]));
+      map.fitBounds(bounds, {
+        padding: { top: 72, bottom: 200, left: 56, right: 400 },
+        maxZoom: 14,
+        duration: 900,
+      });
+    },
+    [flyTo],
+  );
 
   const waitMapIdle = useCallback((): Promise<void> => {
     const map = mapInstance.current;
@@ -187,11 +202,10 @@ export function TrackerMap({
 
   const focusHistoryTrack = useCallback((zoom = 15.6) => {
     const map = mapInstance.current;
-    const segs = historyRef.current?.segments;
-    if (!map || !segs?.length) return;
-    const flat = segs.flat();
+    const pts = historyRef.current?.points;
+    if (!map || !pts?.length) return;
     const bounds = new maplibregl.LngLatBounds();
-    flat.forEach((p) => bounds.extend([p.lon, p.lat]));
+    pts.forEach((p) => bounds.extend([p.lon, p.lat]));
     const center = bounds.getCenter();
     map.jumpTo({
       center: [center.lng, center.lat],
@@ -208,7 +222,9 @@ export function TrackerMap({
     const labelFeatures = map.queryRenderedFeatures({
       layers: [TRACK_LABELS_LAYER],
     }).length;
-    const lineFeatures = map.queryRenderedFeatures({ layers: [TRACK_LAYER] }).length;
+    const lineFeatures =
+      map.queryRenderedFeatures({ layers: [TRACK_LAYER] }).length +
+      map.queryRenderedFeatures({ layers: [TRACK_DASHED_LAYER] }).length;
     return {
       zoom: map.getZoom(),
       dotFeatures,
@@ -296,34 +312,30 @@ export function TrackerMap({
   }, []);
 
   const removeHistoryLayers = useCallback((map: maplibregl.Map) => {
-    for (const id of [TRACK_LABELS_LAYER, TRACK_DOTS_LAYER, TRACK_LAYER]) {
+    for (const id of [
+      TRACK_LABELS_LAYER,
+      TRACK_DOTS_LAYER,
+      TRACK_DASHED_LAYER,
+      TRACK_LAYER,
+    ]) {
       if (map.getLayer(id)) map.removeLayer(id);
     }
-    for (const id of [TRACK_POINTS_SOURCE, TRACK_SOURCE]) {
+    for (const id of [TRACK_POINTS_SOURCE, TRACK_DASHED_SOURCE, TRACK_SOURCE]) {
       if (map.getSource(id)) map.removeSource(id);
     }
   }, []);
 
   const syncTrackLayers = useCallback(() => {
     const map = mapInstance.current;
-    if (!map || !history?.segments.length) return;
+    if (!map || !history?.points.length) return;
 
-    const lineGeojson: GeoJSON.FeatureCollection = {
-      type: "FeatureCollection",
-      features: history.segments.map((seg, i) => ({
-        type: "Feature",
-        properties: { i },
-        geometry: {
-          type: "LineString",
-          coordinates: seg.map((p) => [p.lon, p.lat]),
-        },
-      })),
-    };
-    const pointGeojson = trackPointsGeoJson(history.segments);
+    const solidGeojson = trackLegsGeoJson(history.legs, "solid");
+    const dashedGeojson = trackLegsGeoJson(history.legs, "dashed");
+    const pointGeojson = trackPointsGeoJson(history.points);
 
     const apply = () => {
       removeHistoryLayers(map);
-      map.addSource(TRACK_SOURCE, { type: "geojson", data: lineGeojson });
+      map.addSource(TRACK_SOURCE, { type: "geojson", data: solidGeojson });
       map.addLayer({
         id: TRACK_LAYER,
         type: "line",
@@ -332,6 +344,23 @@ export function TrackerMap({
           "line-color": dark.current ? "#60a5fa" : "#2563eb",
           "line-width": 5,
           "line-opacity": 0.9,
+        },
+        layout: { "line-cap": "round", "line-join": "round" },
+      });
+
+      map.addSource(TRACK_DASHED_SOURCE, {
+        type: "geojson",
+        data: dashedGeojson,
+      });
+      map.addLayer({
+        id: TRACK_DASHED_LAYER,
+        type: "line",
+        source: TRACK_DASHED_SOURCE,
+        paint: {
+          "line-color": dark.current ? "#94a3b8" : "#64748b",
+          "line-width": 4,
+          "line-opacity": 0.85,
+          "line-dasharray": [2, 2],
         },
         layout: { "line-cap": "round", "line-join": "round" },
       });
@@ -376,9 +405,9 @@ export function TrackerMap({
     else map.once("idle", apply);
   }, [history, removeHistoryLayers]);
 
-  const segmentsKey = useMemo(
-    () => (history?.segments ? segmentsFingerprint(history.segments) : ""),
-    [history?.segments],
+  const trackKey = useMemo(
+    () => (history?.points ? trackFingerprint(history.points) : ""),
+    [history?.points],
   );
 
   useEffect(() => {
@@ -403,26 +432,26 @@ export function TrackerMap({
     if (!mapReady) return;
     const map = mapInstance.current;
     if (!map) return;
-    if (historyMode && history?.segments.length) {
+    if (historyMode && history?.points.length) {
       syncTrackLayers();
     } else {
       removeHistoryLayers(map);
       trackFitFingerprint.current = null;
       historyPopupRef.current?.remove();
     }
-  }, [historyMode, segmentsKey, mapReady, syncTrackLayers, removeHistoryLayers, history?.segments.length]);
+  }, [historyMode, trackKey, mapReady, syncTrackLayers, removeHistoryLayers, history?.points.length]);
 
   useEffect(() => {
-    if (!mapReady || !historyMode || !history?.segments.length || !segmentsKey) return;
-    if (trackFitFingerprint.current === segmentsKey) return;
-    trackFitFingerprint.current = segmentsKey;
-    fitTrack(history.segments);
-  }, [historyMode, segmentsKey, mapReady, fitTrack, history?.segments]);
+    if (!mapReady || !historyMode || !history?.points.length || !trackKey) return;
+    if (trackFitFingerprint.current === trackKey) return;
+    trackFitFingerprint.current = trackKey;
+    fitTrack(history.points);
+  }, [historyMode, trackKey, mapReady, fitTrack, history?.points]);
 
   useEffect(() => {
     const map = mapInstance.current;
     if (!map || !historyMode || !history?.playTst) return;
-    const flat = history.segments.flat();
+    const flat = history.points;
     if (!flat.length) return;
     const pt =
       flat.find((p) => p.tst >= history.playTst!) ?? flat[flat.length - 1];
@@ -500,7 +529,7 @@ export function TrackerMap({
       map.off("mouseleave", TRACK_DOTS_LAYER, onLeave);
       historyPopupRef.current?.remove();
     };
-  }, [historyMode, mapReady, segmentsKey]);
+  }, [historyMode, mapReady, trackKey]);
 
   const mountAvatar = (mount: HTMLElement, loc: SpreadLocation) => {
     const key = personKey(loc);

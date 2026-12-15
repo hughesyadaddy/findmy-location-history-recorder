@@ -1,4 +1,5 @@
 import type { RecorderLocation } from "@/lib/api/types";
+import { buildTrackLegs, type TrackLeg } from "@/lib/track/gaps";
 
 export const MAX_ACCURACY_M = 100;
 export const MAX_GAP_SECONDS = 30 * 60;
@@ -9,6 +10,8 @@ export interface TrackPoint {
   lon: number;
   acc?: number;
   addr?: string;
+  locality?: string;
+  cc?: string;
   batt?: number;
 }
 
@@ -19,6 +22,8 @@ export function locationToTrackPoint(loc: RecorderLocation): TrackPoint {
     lon: loc.lon,
     acc: loc.acc,
     addr: loc.addr,
+    locality: loc.locality,
+    cc: loc.cc,
     batt: loc.batt,
   };
 }
@@ -33,6 +38,7 @@ export function filterByAccuracy(
 
 /**
  * Split chronologically sorted points into segments separated by gaps longer than maxGapSeconds.
+ * @deprecated Prefer a single point list plus {@link buildTrackLegs} for map/timeline.
  */
 export function splitByTimeGaps(
   points: TrackPoint[],
@@ -51,14 +57,20 @@ export function splitByTimeGaps(
   return segments;
 }
 
+export type PreparedTrack = {
+  points: TrackPoint[];
+  legs: TrackLeg[];
+  filteredCount: number;
+};
+
 export function prepareTrackPoints(
   locations: RecorderLocation[],
   options?: { maxAccuracyM?: number; maxGapSeconds?: number },
-): { segments: TrackPoint[][]; filteredCount: number } {
+): PreparedTrack {
   const sorted = [...locations].sort((a, b) => a.tst - b.tst);
   const raw = sorted.map(locationToTrackPoint);
   const accurate = filterByAccuracy(raw, options?.maxAccuracyM);
   const filteredCount = raw.length - accurate.length;
-  const segments = splitByTimeGaps(accurate, options?.maxGapSeconds);
-  return { segments, filteredCount };
+  const legs = buildTrackLegs(accurate, options?.maxGapSeconds);
+  return { points: accurate, legs, filteredCount };
 }

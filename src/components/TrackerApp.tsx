@@ -118,7 +118,11 @@ export function TrackerApp() {
 
   const historyForMap = useMemo(() => {
     if (view !== "history" || !historyOverlay) return null;
-    return { segments: historyOverlay.segments, playTst };
+    return {
+      points: historyOverlay.points,
+      legs: historyOverlay.legs,
+      playTst,
+    };
   }, [view, historyOverlay, playTst]);
 
   return (

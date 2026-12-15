@@ -20,6 +20,7 @@ export interface RecorderLocation {
   disptst?: string;
   cc?: string;
   addr?: string;
+  locality?: string;
   /** Display name from owntracks/.../info retained message */
   name?: string;
   /** Base64 JPEG face from info topic */

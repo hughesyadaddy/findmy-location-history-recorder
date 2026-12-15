@@ -16,8 +16,8 @@ describe("mock store locations", () => {
       range.apiTo,
     );
     expect(pts.length).toBeGreaterThan(3);
-    const { segments, filteredCount } = prepareTrackPoints(pts);
+    const { points, filteredCount } = prepareTrackPoints(pts);
     expect(filteredCount).toBeLessThan(pts.length);
-    expect(segments.flat().length).toBeGreaterThan(3);
+    expect(points.length).toBeGreaterThan(3);
   });
 });
