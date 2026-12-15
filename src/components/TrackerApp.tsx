@@ -4,12 +4,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { HistoryPanel } from "@/components/history/HistoryPanel";
 import { HistoryPanelErrorBoundary } from "@/components/history/HistoryPanelErrorBoundary";
 import { AppHeader } from "@/components/layout/AppHeader";
-import { BottomSheet } from "@/components/layout/BottomSheet";
+import {
+  BottomSheet,
+  type BottomSheetHandle,
+} from "@/components/layout/BottomSheet";
 import { FloatingPanel } from "@/components/layout/FloatingPanel";
 import {
   TrackerMap,
   type TrackerMapHandle,
-  type HistoryOverlay,
+  type HistoryTrackPayload,
 } from "@/components/map/TrackerMap";
 import { PeopleList } from "@/components/people/PeopleList";
 import { ProfileCard } from "@/components/people/ProfileCard";
@@ -21,6 +24,10 @@ import {
   isMockEnabled,
   POLL_INTERVAL_MS,
 } from "@/lib/config";
+import {
+  type HistorySelection,
+  selectionKey,
+} from "@/lib/history/timelineSelection";
 import { createLiveUpdates } from "@/lib/live/websocket";
 import { resetMockStore } from "@/lib/mock/store";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
@@ -42,11 +49,17 @@ export function TrackerApp() {
     const sp = new URLSearchParams(window.location.search);
     return sp.get("view") === "history" && sp.get("select") ? "history" : "live";
   });
-  const [historyOverlay, setHistoryOverlay] = useState<HistoryOverlay | null>(
+  const [historyOverlay, setHistoryOverlay] = useState<HistoryTrackPayload | null>(
     null,
   );
+  const [historySelection, setHistorySelection] =
+    useState<HistorySelection | null>(null);
+  const [scrollToSelectionKey, setScrollToSelectionKey] = useState<
+    string | null
+  >(null);
   const [playTst, setPlayTst] = useState<number | null>(null);
   const mapHandle = useRef<TrackerMapHandle | null>(null);
+  const bottomSheetRef = useRef<BottomSheetHandle | null>(null);
   const flownToKeyRef = useRef<string | null>(null);
 
   const flyToSelectionOnce = useCallback((key: string, lon: number, lat: number) => {
@@ -106,36 +119,94 @@ export function TrackerApp() {
   const selectPerson = useCallback(
     (key: string) => {
       setSelectedKey(key);
+      setHistorySelection(null);
       const p = people.find((x) => deviceKey(x.username, x.device) === key);
       if (p) flyToSelectionOnce(key, p.lon, p.lat);
     },
     [people, flyToSelectionOnce],
   );
 
-  const handleHistoryLoaded = useCallback((overlay: HistoryOverlay | null) => {
+  const handleHistoryLoaded = useCallback((overlay: HistoryTrackPayload | null) => {
     setHistoryOverlay(overlay);
+    setHistorySelection(null);
+    setScrollToSelectionKey(null);
   }, []);
+
+  const handleHistorySelectionChange = useCallback(
+    (selection: HistorySelection | null) => {
+      setHistorySelection(selection);
+      if (selection) {
+        setScrollToSelectionKey(selectionKey(selection));
+        if (!isDesktop) {
+          bottomSheetRef.current?.expandForTimeline();
+        }
+      } else {
+        setScrollToSelectionKey(null);
+      }
+    },
+    [isDesktop],
+  );
+
+  useEffect(() => {
+    if (view !== "history") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setHistorySelection(null);
+        setScrollToSelectionKey(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [view]);
 
   const historyForMap = useMemo(() => {
     if (view !== "history" || !historyOverlay) return null;
     return {
       points: historyOverlay.points,
       legs: historyOverlay.legs,
+      timeline: historyOverlay.timeline,
       playTst,
+      selection: historySelection,
     };
-  }, [view, historyOverlay, playTst]);
+  }, [view, historyOverlay, playTst, historySelection]);
+
+  const historyPanelCommon = selected && people.length > 0 && (
+    <HistoryPanel
+      people={people}
+      person={selected}
+      onPersonChange={(key) => {
+        setHistorySelection(null);
+        setSelectedKey(key);
+        const p = people.find((x) => deviceKey(x.username, x.device) === key);
+        if (p) flyToSelectionOnce(key, p.lon, p.lat);
+      }}
+      onBack={() => {
+        setView("live");
+        setHistoryOverlay(null);
+        setPlayTst(null);
+        setHistorySelection(null);
+      }}
+      onHistoryLoaded={handleHistoryLoaded}
+      onPlayTstChange={setPlayTst}
+      playTst={playTst}
+      selection={historySelection}
+      onSelectionChange={handleHistorySelectionChange}
+      scrollToSelectionKey={scrollToSelectionKey}
+    />
+  );
 
   return (
     <div className="relative h-[100dvh] w-full overflow-hidden">
       <div className="absolute inset-0 z-0">
         <TrackerMap
-        locations={people}
-        selectedKey={selectedKey}
-        onSelect={selectPerson}
-        mapRef={mapHandle}
-        historyMode={view === "history"}
-        history={historyForMap}
-      />
+          locations={people}
+          selectedKey={selectedKey}
+          onSelect={selectPerson}
+          mapRef={mapHandle}
+          historyMode={view === "history"}
+          history={historyForMap}
+          onHistorySelectionChange={handleHistorySelectionChange}
+        />
       </div>
 
       <div className="pointer-events-none absolute inset-0 z-20 flex flex-col">
@@ -147,33 +218,16 @@ export function TrackerApp() {
                 onFitAll={() => mapHandle.current?.fitAll(people)}
               />
               <div className="min-h-0 flex-1">
-                {view === "history" && selected && people.length > 0 ? (
+                {view === "history" && historyPanelCommon ? (
                   <HistoryPanelErrorBoundary
                     onBack={() => {
                       setView("live");
                       setHistoryOverlay(null);
                       setPlayTst(null);
+                      setHistorySelection(null);
                     }}
                   >
-                    <HistoryPanel
-                      people={people}
-                      person={selected}
-                      onPersonChange={(key) => {
-                        setSelectedKey(key);
-                        const p = people.find(
-                          (x) => deviceKey(x.username, x.device) === key,
-                        );
-                        if (p) flyToSelectionOnce(key, p.lon, p.lat);
-                      }}
-                      onBack={() => {
-                        setView("live");
-                        setHistoryOverlay(null);
-                        setPlayTst(null);
-                      }}
-                      onHistoryLoaded={handleHistoryLoaded}
-                      onPlayTstChange={setPlayTst}
-                      playTst={playTst}
-                    />
+                    {historyPanelCommon}
                   </HistoryPanelErrorBoundary>
                 ) : (
                   <>
@@ -210,34 +264,17 @@ export function TrackerApp() {
               />
             </div>
             <div className="flex-1" />
-            <BottomSheet>
-              {view === "history" && selected && people.length > 0 ? (
+            <BottomSheet ref={bottomSheetRef}>
+              {view === "history" && historyPanelCommon ? (
                 <HistoryPanelErrorBoundary
                   onBack={() => {
                     setView("live");
                     setHistoryOverlay(null);
                     setPlayTst(null);
+                    setHistorySelection(null);
                   }}
                 >
-                  <HistoryPanel
-                    people={people}
-                    person={selected}
-                    onPersonChange={(key) => {
-                      setSelectedKey(key);
-                      const p = people.find(
-                        (x) => deviceKey(x.username, x.device) === key,
-                      );
-                      if (p) flyToSelectionOnce(key, p.lon, p.lat);
-                    }}
-                    onBack={() => {
-                      setView("live");
-                      setHistoryOverlay(null);
-                      setPlayTst(null);
-                    }}
-                    onHistoryLoaded={handleHistoryLoaded}
-                    onPlayTstChange={setPlayTst}
-                    playTst={playTst}
-                  />
+                  {historyPanelCommon}
                 </HistoryPanelErrorBoundary>
               ) : (
                 <>
