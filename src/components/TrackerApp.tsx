@@ -46,6 +46,13 @@ export function TrackerApp() {
   );
   const [playTst, setPlayTst] = useState<number | null>(null);
   const mapHandle = useRef<TrackerMapHandle | null>(null);
+  const flownToKeyRef = useRef<string | null>(null);
+
+  const flyToSelectionOnce = useCallback((key: string, lon: number, lat: number) => {
+    if (flownToKeyRef.current === key) return;
+    flownToKeyRef.current = key;
+    mapHandle.current?.flyTo(lon, lat);
+  }, []);
 
   const refresh = useCallback(async () => {
     const data = await resolveRecorderClient().fetchLast();
@@ -65,11 +72,11 @@ export function TrackerApp() {
       if (select) {
         setSelectedKey(select);
         const p = rows.find((x) => deviceKey(x.username, x.device) === select);
-        if (p) mapHandle.current?.flyTo(p.lon, p.lat);
+        if (p) flyToSelectionOnce(select, p.lon, p.lat);
       }
       if (viewParam === "history" && select) setView("history");
     });
-  }, [refresh]);
+  }, [refresh, flyToSelectionOnce]);
 
   useEffect(() => {
     const live = createLiveUpdates(mock, (locs) => {
@@ -99,14 +106,13 @@ export function TrackerApp() {
     (key: string) => {
       setSelectedKey(key);
       const p = people.find((x) => deviceKey(x.username, x.device) === key);
-      if (p) mapHandle.current?.flyTo(p.lon, p.lat);
+      if (p) flyToSelectionOnce(key, p.lon, p.lat);
     },
-    [people],
+    [people, flyToSelectionOnce],
   );
 
   const handleHistoryLoaded = useCallback((overlay: HistoryOverlay | null) => {
     setHistoryOverlay(overlay);
-    if (overlay) mapHandle.current?.fitTrack(overlay.segments);
   }, []);
 
   const historyForMap = useMemo(() => {
@@ -145,7 +151,7 @@ export function TrackerApp() {
                       const p = people.find(
                         (x) => deviceKey(x.username, x.device) === key,
                       );
-                      if (p) mapHandle.current?.flyTo(p.lon, p.lat);
+                      if (p) flyToSelectionOnce(key, p.lon, p.lat);
                     }}
                     onBack={() => {
                       setView("live");
@@ -163,7 +169,10 @@ export function TrackerApp() {
                         <ProfileCard
                           person={selected}
                           onShowHistory={() => setView("history")}
-                          onClose={() => setSelectedKey(null)}
+                          onClose={() => {
+                            setSelectedKey(null);
+                            flownToKeyRef.current = null;
+                          }}
                         />
                       </div>
                     )}
@@ -198,7 +207,7 @@ export function TrackerApp() {
                     const p = people.find(
                       (x) => deviceKey(x.username, x.device) === key,
                     );
-                    if (p) mapHandle.current?.flyTo(p.lon, p.lat);
+                    if (p) flyToSelectionOnce(key, p.lon, p.lat);
                   }}
                   onBack={() => {
                     setView("live");
@@ -216,7 +225,10 @@ export function TrackerApp() {
                       <ProfileCard
                         person={selected}
                         onShowHistory={() => setView("history")}
-                        onClose={() => setSelectedKey(null)}
+                        onClose={() => {
+                          setSelectedKey(null);
+                          flownToKeyRef.current = null;
+                        }}
                       />
                     </div>
                   )}

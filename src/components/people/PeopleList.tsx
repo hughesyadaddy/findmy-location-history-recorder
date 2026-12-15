@@ -59,7 +59,7 @@ export function PeopleList({
                     : "hover:bg-[var(--surface-hover)]",
                 )}
               >
-                <Avatar name={displayName(p)} face={p.face} size={48} />
+                <Avatar name={displayName(p)} face={p.face} size={40} />
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium">{displayName(p)}</p>
                   <p className="text-sm text-[var(--muted)]">

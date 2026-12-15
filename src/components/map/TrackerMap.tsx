@@ -12,6 +12,10 @@ import { mapStyleForColorScheme } from "@/lib/config";
 import { faceDataUrl } from "@/lib/format";
 import { formatRelativeTime } from "@/lib/format";
 import { createMap } from "@/lib/map/createMap";
+import {
+  segmentsFingerprint,
+  trackPointsGeoJson,
+} from "@/lib/map/historyPointsGeoJson";
 import { smoothTowards } from "@/lib/map/interpolate";
 import { spreadCoincident, type SpreadLocation } from "@/lib/map/spread";
 import type { TrackPoint } from "@/lib/track/filter";
@@ -49,6 +53,12 @@ type PinProps = {
 
 const TRACK_SOURCE = "fmt-track";
 const TRACK_LAYER = "fmt-track-line";
+const TRACK_POINTS_SOURCE = "fmt-track-points";
+const TRACK_DOTS_LAYER = "fmt-track-dots";
+const TRACK_LABELS_LAYER = "fmt-track-labels";
+const MAP_AVATAR_PX = 30;
+const CLUSTER_FACE_PX = 22;
+const LABEL_MIN_ZOOM = 15;
 
 export function TrackerMap({
   locations,
@@ -67,6 +77,8 @@ export function TrackerMap({
   const [mapReady, setMapReady] = useState(false);
   const animRef = useRef<number | null>(null);
   const playMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const trackFitFingerprint = useRef<string | null>(null);
+  const historyPopupRef = useRef<maplibregl.Popup | null>(null);
   const dark = useRef(
     typeof window !== "undefined" &&
       window.matchMedia("(prefers-color-scheme: dark)").matches,
@@ -156,8 +168,12 @@ export function TrackerMap({
       }
       mapInstance.current = map;
       setMapReady(true);
-      map.on("zoom", () => setZoom(map.getZoom()));
-      map.on("moveend", () => setZoom(map.getZoom()));
+      const syncZoom = () => {
+        const z = map.getZoom();
+        setZoom((prev) => (Math.abs(prev - z) > 1e-4 ? z : prev));
+      };
+      map.on("zoom", syncZoom);
+      map.on("moveend", syncZoom);
     });
 
     return () => {
@@ -174,11 +190,20 @@ export function TrackerMap({
     };
   }, []);
 
+  const removeHistoryLayers = useCallback((map: maplibregl.Map) => {
+    for (const id of [TRACK_LABELS_LAYER, TRACK_DOTS_LAYER, TRACK_LAYER]) {
+      if (map.getLayer(id)) map.removeLayer(id);
+    }
+    for (const id of [TRACK_POINTS_SOURCE, TRACK_SOURCE]) {
+      if (map.getSource(id)) map.removeSource(id);
+    }
+  }, []);
+
   const syncTrackLayers = useCallback(() => {
     const map = mapInstance.current;
     if (!map || !history?.segments.length) return;
 
-    const geojson: GeoJSON.FeatureCollection = {
+    const lineGeojson: GeoJSON.FeatureCollection = {
       type: "FeatureCollection",
       features: history.segments.map((seg, i) => ({
         type: "Feature",
@@ -189,11 +214,11 @@ export function TrackerMap({
         },
       })),
     };
+    const pointGeojson = trackPointsGeoJson(history.segments);
 
     const apply = () => {
-      if (map.getLayer(TRACK_LAYER)) map.removeLayer(TRACK_LAYER);
-      if (map.getSource(TRACK_SOURCE)) map.removeSource(TRACK_SOURCE);
-      map.addSource(TRACK_SOURCE, { type: "geojson", data: geojson });
+      removeHistoryLayers(map);
+      map.addSource(TRACK_SOURCE, { type: "geojson", data: lineGeojson });
       map.addLayer({
         id: TRACK_LAYER,
         type: "line",
@@ -205,11 +230,51 @@ export function TrackerMap({
         },
         layout: { "line-cap": "round", "line-join": "round" },
       });
+
+      map.addSource(TRACK_POINTS_SOURCE, { type: "geojson", data: pointGeojson });
+      map.addLayer({
+        id: TRACK_DOTS_LAYER,
+        type: "circle",
+        source: TRACK_POINTS_SOURCE,
+        paint: {
+          "circle-radius": 4,
+          "circle-color": dark.current ? "#93c5fd" : "#1d4ed8",
+          "circle-stroke-width": 1.5,
+          "circle-stroke-color": dark.current ? "#0f172a" : "#ffffff",
+        },
+      });
+      map.addLayer({
+        id: TRACK_LABELS_LAYER,
+        type: "symbol",
+        source: TRACK_POINTS_SOURCE,
+        minzoom: LABEL_MIN_ZOOM,
+        layout: {
+          "text-field": ["get", "timeLabel"],
+          "text-size": 11,
+          "text-offset": [0, 1.1],
+          "text-anchor": "top",
+          "text-font": ["Open Sans Regular", "Arial Unicode MS Regular"],
+          "text-allow-overlap": false,
+          "text-ignore-placement": false,
+          "text-optional": true,
+          "symbol-sort-key": ["get", "tst"],
+        },
+        paint: {
+          "text-color": dark.current ? "#e2e8f0" : "#1e293b",
+          "text-halo-color": dark.current ? "#0f172a" : "#ffffff",
+          "text-halo-width": 1.25,
+        },
+      });
     };
 
     if (map.isStyleLoaded()) apply();
     else map.once("idle", apply);
-  }, [history]);
+  }, [history, removeHistoryLayers]);
+
+  const segmentsKey = useMemo(
+    () => (history?.segments ? segmentsFingerprint(history.segments) : ""),
+    [history?.segments],
+  );
 
   useEffect(() => {
     if (!mapReady) return;
@@ -231,15 +296,23 @@ export function TrackerMap({
 
   useEffect(() => {
     if (!mapReady) return;
-    if (historyMode && history) {
+    const map = mapInstance.current;
+    if (!map) return;
+    if (historyMode && history?.segments.length) {
       syncTrackLayers();
-      fitTrack(history.segments);
     } else {
-      const map = mapInstance.current;
-      if (map?.getLayer(TRACK_LAYER)) map.removeLayer(TRACK_LAYER);
-      if (map?.getSource(TRACK_SOURCE)) map.removeSource(TRACK_SOURCE);
+      removeHistoryLayers(map);
+      trackFitFingerprint.current = null;
+      historyPopupRef.current?.remove();
     }
-  }, [historyMode, history, mapReady, syncTrackLayers, fitTrack]);
+  }, [historyMode, segmentsKey, mapReady, syncTrackLayers, removeHistoryLayers, history?.segments.length]);
+
+  useEffect(() => {
+    if (!mapReady || !historyMode || !history?.segments.length || !segmentsKey) return;
+    if (trackFitFingerprint.current === segmentsKey) return;
+    trackFitFingerprint.current = segmentsKey;
+    fitTrack(history.segments);
+  }, [historyMode, segmentsKey, mapReady, fitTrack, history?.segments]);
 
   useEffect(() => {
     const map = mapInstance.current;
@@ -260,6 +333,69 @@ export function TrackerMap({
     }
   }, [historyMode, history, mapReady]);
 
+  useEffect(() => {
+    const map = mapInstance.current;
+    if (!map || !mapReady || !historyMode) return;
+
+    const formatPopup = (
+      props: Record<string, string | number | null> | undefined,
+    ) => {
+      if (!props) return "";
+      const acc =
+        props.acc === null || props.acc === undefined
+          ? "unknown"
+          : `${props.acc} m`;
+      const addr = props.addr ? String(props.addr) : "No address";
+      return `<div class="fmt-track-popup"><strong>${props.timeLabel}</strong><br/>Accuracy: ${acc}<br/>${addr}</div>`;
+    };
+
+    const openPopup = (feature: maplibregl.MapGeoJSONFeature) => {
+      const coords = (feature.geometry as GeoJSON.Point).coordinates.slice() as [
+        number,
+        number,
+      ];
+      historyPopupRef.current?.remove();
+      historyPopupRef.current = new maplibregl.Popup({
+        closeButton: true,
+        maxWidth: "240px",
+        className: "fmt-map-popup",
+      })
+        .setLngLat(coords)
+        .setHTML(formatPopup(feature.properties))
+        .addTo(map);
+    };
+
+    const onClick = (e: maplibregl.MapLayerMouseEvent) => {
+      const feat = e.features?.[0];
+      if (feat) {
+        e.preventDefault();
+        openPopup(feat);
+      }
+    };
+    const onEnter = (e: maplibregl.MapLayerMouseEvent) => {
+      map.getCanvas().style.cursor = "pointer";
+      const feat = e.features?.[0];
+      if (feat && window.matchMedia("(hover: hover)").matches) openPopup(feat);
+    };
+    const onLeave = () => {
+      map.getCanvas().style.cursor = "";
+      if (window.matchMedia("(hover: hover)").matches) {
+        historyPopupRef.current?.remove();
+      }
+    };
+
+    map.on("click", TRACK_DOTS_LAYER, onClick);
+    map.on("mouseenter", TRACK_DOTS_LAYER, onEnter);
+    map.on("mouseleave", TRACK_DOTS_LAYER, onLeave);
+
+    return () => {
+      map.off("click", TRACK_DOTS_LAYER, onClick);
+      map.off("mouseenter", TRACK_DOTS_LAYER, onEnter);
+      map.off("mouseleave", TRACK_DOTS_LAYER, onLeave);
+      historyPopupRef.current?.remove();
+    };
+  }, [historyMode, mapReady, segmentsKey]);
+
   const mountAvatar = (mount: HTMLElement, loc: SpreadLocation) => {
     const key = personKey(loc);
     let root = avatarRootsRef.current.get(key);
@@ -267,7 +403,9 @@ export function TrackerMap({
       root = createRoot(mount);
       avatarRootsRef.current.set(key, root);
     }
-    root.render(<Avatar name={displayName(loc)} face={loc.face} size={46} />);
+    root.render(
+      <Avatar name={displayName(loc)} face={loc.face} size={MAP_AVATAR_PX} />,
+    );
   };
 
   const buildClusterEl = (
@@ -289,8 +427,8 @@ export function TrackerMap({
         const img = document.createElement("img");
         img.src = src;
         img.alt = "";
-        img.width = 30;
-        img.height = 30;
+        img.width = CLUSTER_FACE_PX;
+        img.height = CLUSTER_FACE_PX;
         item.appendChild(img);
       } else {
         item.textContent = m.name
@@ -491,10 +629,24 @@ function upsertMarker(
   store: React.MutableRefObject<Map<string, maplibregl.Marker>>,
   onClick: () => void,
 ) {
-  element.onclick = (e) => {
-    e.stopPropagation();
-    onClick();
-  };
+  element.style.pointerEvents = "none";
+  const hit = element.querySelector<HTMLElement>(".fmt-pin, .fmt-cluster");
+  if (hit) {
+    hit.style.pointerEvents = "auto";
+    let arm: { x: number; y: number } | null = null;
+    hit.onpointerdown = (e) => {
+      arm = { x: e.clientX, y: e.clientY };
+    };
+    hit.onpointerup = (e) => {
+      if (!arm) return;
+      const moved = Math.hypot(e.clientX - arm.x, e.clientY - arm.y);
+      arm = null;
+      if (moved < 8) {
+        e.stopPropagation();
+        onClick();
+      }
+    };
+  }
   if (existing) {
     existing.setLngLat([lon, lat]);
     store.current.set(id, existing);
