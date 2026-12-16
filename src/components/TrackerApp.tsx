@@ -194,13 +194,22 @@ export function TrackerApp() {
     return () => window.removeEventListener("keydown", onKey);
   }, [historyOpen, urlState.s, applyPatch]);
 
-  const handleMobileMapBackgroundTap = useCallback(() => {
+  const minimizeMobileSheetIfExpanded = useCallback(() => {
+    if (bottomSheetRef.current?.getSnap() === "minimized") return;
     bottomSheetRef.current?.minimize();
   }, []);
 
+  const handleMobileMapBackgroundTap = useCallback(() => {
+    minimizeMobileSheetIfExpanded();
+  }, [minimizeMobileSheetIfExpanded]);
+
   const handleMobileHistoryFeatureTap = useCallback(() => {
-    bottomSheetRef.current?.minimize();
-  }, []);
+    minimizeMobileSheetIfExpanded();
+  }, [minimizeMobileSheetIfExpanded]);
+
+  const handleMobileMapUserGesture = useCallback(() => {
+    minimizeMobileSheetIfExpanded();
+  }, [minimizeMobileSheetIfExpanded]);
 
   const handleMobileLiveMarkerTap = useCallback(() => {
     if (bottomSheetRef.current?.getSnap() === "minimized") {
@@ -297,6 +306,9 @@ export function TrackerApp() {
           }
           onMobileLiveMarkerTap={
             isDesktop ? undefined : handleMobileLiveMarkerTap
+          }
+          onMobileMapUserGesture={
+            isDesktop ? undefined : handleMobileMapUserGesture
           }
         />
       </div>

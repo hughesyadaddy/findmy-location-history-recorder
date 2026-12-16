@@ -143,14 +143,46 @@ for (const { name, device } of cases) {
     () => document.querySelector("[data-sheet-snap]")?.getAttribute("data-sheet-snap") === "half",
   );
 
-  const snapBeforeDrag = await sheet.getAttribute("data-sheet-snap");
+  assert.equal(await sheet.getAttribute("data-sheet-snap"), "half", `${name}: half before map pan`);
   await page.mouse.move(cx, cy);
   await page.mouse.down();
   await page.mouse.move(cx + 80, cy + 60, { steps: 8 });
   await page.mouse.up();
   await page.waitForTimeout(400);
-  const snapAfterDrag = await sheet.getAttribute("data-sheet-snap");
-  assert.equal(snapAfterDrag, snapBeforeDrag, `${name}: map drag leaves sheet snap`);
+  assert.equal(
+    await sheet.getAttribute("data-sheet-snap"),
+    "minimized",
+    `${name}: map pan minimizes sheet`,
+  );
+
+  await page.goto(`${base}&p=friend01%2Ffindmy&h=today`, {
+    waitUntil: "load",
+    timeout: 60_000,
+  });
+  await page.evaluate(() => sessionStorage.setItem("fmt-sheet-snap-v1", "half"));
+  await page.reload({ waitUntil: "load" });
+  await waitForMap(page);
+  await page.waitForFunction(
+    () =>
+      document.querySelector("[data-history-ready]")?.getAttribute("data-history-ready") ===
+      "true",
+    { timeout: 60_000 },
+  );
+  await page.waitForFunction(
+    () =>
+      document.querySelector("[data-sheet-snap]")?.getAttribute("data-sheet-snap") ===
+      "half",
+  );
+  await page.locator(".fmt-timeline-selectable").first().click();
+  await page.waitForFunction(() =>
+    Boolean(new URL(window.location.href).searchParams.get("s")),
+  );
+  await page.waitForTimeout(2000);
+  assert.equal(
+    await sheet.getAttribute("data-sheet-snap"),
+    "half",
+    `${name}: programmatic fit after row select keeps half sheet`,
+  );
 
   const bodyTouch = await page.evaluate(() =>
     getComputedStyle(document.body).touchAction,

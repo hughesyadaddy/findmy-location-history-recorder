@@ -75,6 +75,8 @@ type Props = {
   onMobileMapBackgroundTap?: () => void;
   onMobileHistoryFeatureTap?: () => void;
   onMobileLiveMarkerTap?: () => void;
+  /** Mobile: user pan / pinch / rotate (not programmatic camera moves). */
+  onMobileMapUserGesture?: () => void;
 };
 
 function personKey(loc: RecorderLocation): string {
@@ -118,6 +120,7 @@ export function TrackerMap({
   onMobileMapBackgroundTap,
   onMobileHistoryFeatureTap,
   onMobileLiveMarkerTap,
+  onMobileMapUserGesture,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapInstance = useRef<maplibregl.Map | null>(null);
@@ -140,6 +143,8 @@ export function TrackerMap({
   onMobileHistoryFeatureTapRef.current = onMobileHistoryFeatureTap;
   const onMobileLiveMarkerTapRef = useRef(onMobileLiveMarkerTap);
   onMobileLiveMarkerTapRef.current = onMobileLiveMarkerTap;
+  const onMobileMapUserGestureRef = useRef(onMobileMapUserGesture);
+  onMobileMapUserGestureRef.current = onMobileMapUserGesture;
   /** Layer feature clicks also emit a generic map click; ignore that follow-up. */
   const historyFeatureClickAtRef = useRef(0);
   const historyPopupRef = useRef<maplibregl.Popup | null>(null);
@@ -767,6 +772,25 @@ export function TrackerMap({
       map.off("click", onMapClick);
     };
   }, [mapReady, mobileLayout, historyMode]);
+
+  useEffect(() => {
+    const map = mapInstance.current;
+    if (!map || !mapReady || !mobileLayout) return;
+
+    const onUserGesture = (e: maplibregl.MapLibreEvent) => {
+      if (!e.originalEvent) return;
+      onMobileMapUserGestureRef.current?.();
+    };
+
+    map.on("movestart", onUserGesture);
+    map.on("zoomstart", onUserGesture);
+    map.on("rotatestart", onUserGesture);
+    return () => {
+      map.off("movestart", onUserGesture);
+      map.off("zoomstart", onUserGesture);
+      map.off("rotatestart", onUserGesture);
+    };
+  }, [mapReady, mobileLayout]);
 
   const mountAvatar = (mount: HTMLElement, loc: SpreadLocation) => {
     const key = personKey(loc);
