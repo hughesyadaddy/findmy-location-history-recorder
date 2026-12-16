@@ -18,34 +18,34 @@ import {
   buildHistoryTimeline,
   type TimelineItem,
 } from "@/lib/track/segment";
-import {
-  filterLocationsToRange,
-  presetHistoryRange,
-  type RangePreset,
-} from "@/components/history/dateRanges";
+import { filterLocationsToRange, historyRangeFromParam } from "@/components/history/dateRanges";
 import type { HistorySelection } from "@/lib/history/timelineSelection";
-import { toggleSelection } from "@/lib/history/timelineSelection";
+import { selectionKey, toggleSelection } from "@/lib/history/timelineSelection";
 import type { HistoryTrackPayload } from "@/components/map/TrackerMap";
+import type { HistoryRangeParam } from "@/lib/urlState";
 
 type Props = {
   people: RecorderLocation[];
   person: RecorderLocation;
+  historyRange: HistoryRangeParam;
+  onHistoryRangeChange: (h: HistoryRangeParam) => void;
   onPersonChange: (key: string) => void;
-  onBack: () => void;
+  onCloseHistory: () => void;
   onHistoryLoaded: (overlay: HistoryTrackPayload | null) => void;
   onPlayTstChange: (tst: number | null) => void;
   playTst: number | null;
   selection: HistorySelection | null;
   onSelectionChange: (selection: HistorySelection | null) => void;
-  /** Scroll the selected timeline row into view (e.g. map pick on mobile). */
   scrollToSelectionKey?: string | null;
 };
 
 export function HistoryPanel({
   people,
   person,
+  historyRange,
+  onHistoryRangeChange,
   onPersonChange,
-  onBack,
+  onCloseHistory,
   onHistoryLoaded,
   onPlayTstChange,
   playTst,
@@ -53,22 +53,36 @@ export function HistoryPanel({
   onSelectionChange,
   scrollToSelectionKey,
 }: Props) {
-  const [preset, setPreset] = useState<RangePreset>("today");
-  const [customDate, setCustomDate] = useState(
-    format(new Date(), "yyyy-MM-dd"),
-  );
+  const loadingRef = useRef(false);
   const [loading, setLoading] = useState(false);
   const [points, setPoints] = useState<RecorderLocation[]>([]);
   const playRef = useRef<number | null>(null);
   const rowRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
 
   const range = useMemo(
-    () => presetHistoryRange(preset, customDate),
-    [preset, customDate],
+    () => historyRangeFromParam(historyRange),
+    [historyRange],
   );
+
+  const customDay =
+    typeof historyRange === "object" && "day" in historyRange
+      ? historyRange.day
+      : format(new Date(), "yyyy-MM-dd");
+  const spanFrom =
+    typeof historyRange === "object" && "span" in historyRange
+      ? historyRange.span.from
+      : customDay;
+  const spanTo =
+    typeof historyRange === "object" && "span" in historyRange
+      ? historyRange.span.to
+      : customDay;
+  const customMode =
+    typeof historyRange === "object" &&
+    ("day" in historyRange || "span" in historyRange);
 
   const load = useCallback(async () => {
     setLoading(true);
+    loadingRef.current = true;
     try {
       const data = await getRecorderClient(isMockEnabled()).fetchLocations({
         user: person.username,
@@ -82,6 +96,7 @@ export function HistoryPanel({
     } catch {
       setPoints([]);
     } finally {
+      loadingRef.current = false;
       setLoading(false);
     }
   }, [person, range, onPlayTstChange]);
@@ -111,13 +126,8 @@ export function HistoryPanel({
       timeline,
       playTst: playTst ?? trackPoints[0].tst,
     });
-    // playTst updates are merged in parent; only refresh overlay when track changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trackPoints, legs, timeline]);
-
-  useEffect(() => {
-    onSelectionChange(null);
-  }, [preset, customDate, person.username, person.device, onSelectionChange]);
 
   useEffect(() => {
     if (!scrollToSelectionKey) return;
@@ -149,7 +159,6 @@ export function HistoryPanel({
   };
 
   const name = displayName(person);
-
   const historyReady = !loading && trackPoints.length > 0;
 
   return (
@@ -160,9 +169,9 @@ export function HistoryPanel({
       <div className="flex items-center gap-3 px-4 pb-3 pt-1">
         <button
           type="button"
-          onClick={onBack}
+          onClick={onCloseHistory}
           className="fmt-icon-btn"
-          aria-label="Back to people"
+          aria-label="Back to profile"
         >
           ←
         </button>
@@ -200,28 +209,69 @@ export function HistoryPanel({
       <div className="flex flex-wrap gap-2 px-4 pb-3">
         {(
           [
-            ["today", "Today"],
-            ["yesterday", "Yesterday"],
-            ["last7", "Last 7 days"],
-            ["custom", "Custom"],
+            ["today", "Today", "today"],
+            ["yesterday", "Yesterday", "yesterday"],
+            ["last7", "Last 7 days", "7d"],
+            ["custom", "Custom", "custom"],
           ] as const
-        ).map(([id, label]) => (
+        ).map(([id, label, param]) => (
           <button
             key={id}
             type="button"
-            onClick={() => setPreset(id)}
-            className={`fmt-chip ${preset === id ? "fmt-chip-active" : ""}`}
+            onClick={() => {
+              if (param === "custom") {
+                onHistoryRangeChange({ day: customDay });
+              } else {
+                onHistoryRangeChange(param);
+              }
+            }}
+            className={`fmt-chip ${
+              (param === "custom" && customMode) || historyRange === param
+                ? "fmt-chip-active"
+                : ""
+            }`}
           >
             {label}
           </button>
         ))}
-        {preset === "custom" && (
-          <input
-            type="date"
-            value={customDate}
-            onChange={(e) => setCustomDate(e.target.value)}
-            className="fmt-select"
-          />
+        {customMode && (
+          <div className="flex w-full flex-wrap gap-2">
+            {typeof historyRange === "object" && "day" in historyRange ? (
+              <input
+                type="date"
+                value={customDay}
+                onChange={(e) =>
+                  onHistoryRangeChange({ day: e.target.value })
+                }
+                className="fmt-select min-w-0 flex-1"
+              />
+            ) : (
+              <>
+                <input
+                  type="date"
+                  value={spanFrom}
+                  onChange={(e) =>
+                    onHistoryRangeChange({
+                      span: { from: e.target.value, to: spanTo },
+                    })
+                  }
+                  className="fmt-select min-w-0 flex-1"
+                  aria-label="Range start"
+                />
+                <input
+                  type="date"
+                  value={spanTo}
+                  onChange={(e) =>
+                    onHistoryRangeChange({
+                      span: { from: spanFrom, to: e.target.value },
+                    })
+                  }
+                  className="fmt-select min-w-0 flex-1"
+                  aria-label="Range end"
+                />
+              </>
+            )}
+          </div>
         )}
       </div>
 
@@ -267,18 +317,24 @@ export function HistoryPanel({
               selection?.id === item.id && selection.kind === item.kind
             }
             registerRef={(el) => {
-              const mapKey = `${item.kind}:${item.id}`;
+              const mapKey = selectionKey({
+                kind: item.kind,
+                id: item.id,
+              });
               if (el) rowRefs.current.set(mapKey, el);
               else rowRefs.current.delete(mapKey);
             }}
             onPress={() => {
-              if (item.kind === "signalGap" || item.kind === "stop" || item.kind === "trip") {
-                onSelectionChange(
-                  toggleSelection(selection, {
-                    kind: item.kind,
-                    id: item.id,
-                  }),
-                );
+              if (
+                item.kind === "signalGap" ||
+                item.kind === "stop" ||
+                item.kind === "trip"
+              ) {
+                const next = toggleSelection(selection, {
+                  kind: item.kind,
+                  id: item.id,
+                });
+                onSelectionChange(next);
               }
             }}
           />
@@ -308,6 +364,7 @@ function TimelineRow({
           type="button"
           ref={registerRef}
           data-timeline-key={rowKey}
+          data-timeline-selected={selected ? "true" : "false"}
           aria-pressed={selected}
           className={`fmt-timeline-card fmt-timeline-selectable ${selected ? "fmt-timeline-selected" : ""}`}
           onClick={onPress}
@@ -330,6 +387,7 @@ function TimelineRow({
           type="button"
           ref={registerRef}
           data-timeline-key={rowKey}
+          data-timeline-selected={selected ? "true" : "false"}
           aria-pressed={selected}
           className={`fmt-timeline-card fmt-timeline-selectable border-dashed py-2 ${selected ? "fmt-timeline-selected" : ""}`}
           onClick={onPress}
@@ -350,6 +408,7 @@ function TimelineRow({
         type="button"
         ref={registerRef}
         data-timeline-key={rowKey}
+        data-timeline-selected={selected ? "true" : "false"}
         aria-pressed={selected}
         className={`fmt-timeline-card fmt-timeline-selectable ${selected ? "fmt-timeline-selected" : ""}`}
         onClick={onPress}
