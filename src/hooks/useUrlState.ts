@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   type AppUrlState,
+  type PersonDirectoryEntry,
   EMPTY_URL_STATE,
   mergeUrlState,
   parseUrlSearch,
@@ -17,12 +18,10 @@ function readSearch(): string {
   return window.location.search;
 }
 
-export function useUrlState(knownPersonKeys: readonly string[]) {
-  const keySet = useMemo(() => new Set(knownPersonKeys), [knownPersonKeys]);
-
+export function useUrlState(personDirectory: readonly PersonDirectoryEntry[]) {
   const readValidated = useCallback(() => {
-    return validateAppUrlState(parseUrlSearch(readSearch()), keySet);
-  }, [keySet]);
+    return validateAppUrlState(parseUrlSearch(readSearch()), personDirectory);
+  }, [personDirectory]);
 
   const [state, setState] = useState<AppUrlState>(() => {
     if (typeof window === "undefined") return EMPTY_URL_STATE;
@@ -41,13 +40,16 @@ export function useUrlState(knownPersonKeys: readonly string[]) {
 
   const applyPatch = useCallback(
     (patch: Partial<AppUrlState>, nav: UrlNavigation) => {
-      const current = validateAppUrlState(parseUrlSearch(readSearch()), keySet);
+      const current = validateAppUrlState(
+        parseUrlSearch(readSearch()),
+        personDirectory,
+      );
       const next = mergeUrlState(current, patch);
       const validated = commitUrlState(next, nav);
       setState(validated);
       return validated;
     },
-    [keySet],
+    [personDirectory],
   );
 
   const openPerson = useCallback(

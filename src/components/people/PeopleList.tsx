@@ -5,6 +5,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import type { RecorderLocation } from "@/lib/api/types";
 import { displayName, deviceKey } from "@/lib/api/types";
 import { formatRelativeTime } from "@/lib/format";
+import { nameMatchesQuery } from "@/lib/search/normalizeName";
 
 type Props = {
   people: RecorderLocation[];
@@ -21,9 +22,8 @@ export function PeopleList({
   onQueryChange,
   onSelect,
 }: Props) {
-  const q = query.trim().toLowerCase();
   const filtered = people
-    .filter((p) => displayName(p).toLowerCase().includes(q))
+    .filter((p) => nameMatchesQuery(displayName(p), query))
     .sort((a, b) => displayName(a).localeCompare(displayName(b)));
 
   return (

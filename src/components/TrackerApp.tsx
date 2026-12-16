@@ -54,8 +54,12 @@ export function TrackerApp() {
       : 400,
   );
 
-  const personKeys = useMemo(
-    () => people.map((p) => deviceKey(p.username, p.device)),
+  const personDirectory = useMemo(
+    () =>
+      people.map((p) => ({
+        key: deviceKey(p.username, p.device),
+        name: displayName(p),
+      })),
     [people],
   );
 
@@ -66,7 +70,7 @@ export function TrackerApp() {
     closePerson,
     openHistory,
     closeHistory,
-  } = useUrlState(personKeys);
+  } = useUrlState(personDirectory);
 
   const selectedKey = urlState.p;
   const historyOpen = Boolean(urlState.h && selectedKey);

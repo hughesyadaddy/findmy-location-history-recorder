@@ -46,10 +46,20 @@ describe("urlState", () => {
 
   it("unknown person falls back to overview", () => {
     const parsed = parseUrlSearch("?p=ghost&h=today&s=x");
-    const validated = validateAppUrlState(parsed, ["friend01/findmy"]);
+    const dir = [{ key: "friend01/findmy", name: "Alex Kim" }];
+    const validated = validateAppUrlState(parsed, dir);
     expect(validated.p).toBeNull();
     expect(validated.h).toBeNull();
     expect(validated.s).toBeNull();
+  });
+
+  it("resolves p by display name when key is absent", () => {
+    const dir = [
+      { key: "friend01/findmy", name: "José Garcia" },
+      { key: "friend02/findmy", name: "Sam Lee" },
+    ];
+    const validated = validateAppUrlState(parseUrlSearch("?p=Jose"), dir);
+    expect(validated.p).toBe("friend01/findmy");
   });
 
   it("merge clears history when person cleared", () => {

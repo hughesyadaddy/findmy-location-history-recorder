@@ -1,3 +1,10 @@
+import {
+  type PersonDirectoryEntry,
+  resolvePersonParam,
+} from "@/lib/search/personDirectory";
+
+export type { PersonDirectoryEntry };
+
 /**
  * URL query params (minimal view state):
  * - p = person device key (user/device), URL-encoded
@@ -84,20 +91,17 @@ export function serializeUrlState(state: AppUrlState): string {
 
 export function validateAppUrlState(
   state: AppUrlState,
-  knownPersonKeys?: ReadonlySet<string> | readonly string[],
+  personDirectory?: readonly PersonDirectoryEntry[],
 ): AppUrlState {
-  const keys =
-    knownPersonKeys === undefined
-      ? undefined
-      : knownPersonKeys instanceof Set
-        ? knownPersonKeys
-        : new Set(knownPersonKeys);
+  const { h, mock } = state;
+  let { p, s } = state;
 
-  const { p, h, mock } = state;
-  let { s } = state;
-
-  if (p && keys && keys.size > 0 && !keys.has(p)) {
-    return { ...EMPTY_URL_STATE, mock };
+  if (p && personDirectory && personDirectory.length > 0) {
+    const resolved = resolvePersonParam(p, personDirectory);
+    if (!resolved) {
+      return { ...EMPTY_URL_STATE, mock };
+    }
+    p = resolved;
   }
 
   if (!p) {
