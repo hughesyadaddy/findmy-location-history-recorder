@@ -21,11 +21,16 @@ import {
 
 export type BottomSheetHandle = {
   expandForTimeline: () => void;
+  minimize: () => void;
+  expandToHalf: () => void;
+  getSnap: () => SheetSnap;
 };
 
 type Props = {
   children: ReactNode;
   title: string;
+  /** Shown under the title when minimized (e.g. selected history row). */
+  minimizedPeek?: string | null;
   mock?: boolean;
   onFitAll?: () => void;
   onHeightChange?: (heightPx: number, snap: SheetSnap) => void;
@@ -43,7 +48,10 @@ function readSafeAreaBottom(): number {
 }
 
 export const BottomSheet = forwardRef<BottomSheetHandle, Props>(
-  function BottomSheet({ children, title, mock, onFitAll, onHeightChange }, ref) {
+  function BottomSheet(
+    { children, title, minimizedPeek, mock, onFitAll, onHeightChange },
+    ref,
+  ) {
     const viewportH = useRef(800);
     const safeBottom = useRef(0);
     const [snap, setSnapState] = useState<SheetSnap>("half");
@@ -74,6 +82,9 @@ export const BottomSheet = forwardRef<BottomSheetHandle, Props>(
       ref,
       () => ({
         expandForTimeline: () => applySnap("half"),
+        minimize: () => applySnap("minimized"),
+        expandToHalf: () => applySnap("half"),
+        getSnap: () => snapRef.current,
       }),
       [applySnap],
     );
@@ -155,6 +166,7 @@ export const BottomSheet = forwardRef<BottomSheetHandle, Props>(
         style={{ height: `${heightPx}px` }}
         data-sheet-snap={snap}
         data-sheet-height-px={Math.round(heightPx)}
+        data-sheet-peek={minimizedPeek?.trim() || ""}
       >
         <div
           className="pointer-events-auto flex h-full min-h-0 flex-col rounded-t-[1.35rem] border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-panel)]"
@@ -175,9 +187,19 @@ export const BottomSheet = forwardRef<BottomSheetHandle, Props>(
               />
             </button>
             <div className="flex items-center gap-2 px-3 pb-2">
-              <p className="min-w-0 flex-1 truncate text-sm font-semibold tracking-tight">
-                {title}
-              </p>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold tracking-tight">
+                  {title}
+                </p>
+                {snap === "minimized" && minimizedPeek?.trim() ? (
+                  <p
+                    className="truncate text-xs font-medium text-[var(--accent)]"
+                    data-sheet-peek-line
+                  >
+                    {minimizedPeek}
+                  </p>
+                ) : null}
+              </div>
               {mock && (
                 <span className="shrink-0 rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
                   Mock

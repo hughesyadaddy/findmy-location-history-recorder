@@ -123,6 +123,35 @@ for (const { name, device } of cases) {
     () => document.querySelector("[data-sheet-snap]")?.getAttribute("data-sheet-snap") === "minimized",
   );
 
+  await page.getByLabel("Drag to resize panel").click();
+  await page.waitForFunction(
+    () => document.querySelector("[data-sheet-snap]")?.getAttribute("data-sheet-snap") === "half",
+  );
+
+  const mapCanvas = page.locator("#fmt-map-container .maplibregl-canvas");
+  const box = await mapCanvas.boundingBox();
+  assert.ok(box, `${name}: map canvas box`);
+  const cx = box.x + box.width * 0.15;
+  const cy = box.y + box.height * 0.15;
+  await page.mouse.click(cx, cy);
+  await page.waitForFunction(
+    () => document.querySelector("[data-sheet-snap]")?.getAttribute("data-sheet-snap") === "minimized",
+  );
+
+  await page.getByLabel("Drag to resize panel").click();
+  await page.waitForFunction(
+    () => document.querySelector("[data-sheet-snap]")?.getAttribute("data-sheet-snap") === "half",
+  );
+
+  const snapBeforeDrag = await sheet.getAttribute("data-sheet-snap");
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 80, cy + 60, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(400);
+  const snapAfterDrag = await sheet.getAttribute("data-sheet-snap");
+  assert.equal(snapAfterDrag, snapBeforeDrag, `${name}: map drag leaves sheet snap`);
+
   const bodyTouch = await page.evaluate(() =>
     getComputedStyle(document.body).touchAction,
   );

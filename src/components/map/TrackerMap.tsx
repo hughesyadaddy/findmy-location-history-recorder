@@ -22,7 +22,6 @@ import type { TrackLeg } from "@/lib/track/gaps";
 import {
   mapTargetForSelection,
   selectionKey,
-  toggleSelection,
   type HistorySelection,
   type SelectableKind,
 } from "@/lib/history/timelineSelection";
@@ -72,6 +71,10 @@ type Props = {
   /** Height of mobile bottom sheet (px), for fit/fly padding. */
   mobileSheetHeightPx?: number;
   mobileLayout?: boolean;
+  /** Mobile: true MapLibre click on empty map (not pan/pinch). */
+  onMobileMapBackgroundTap?: () => void;
+  onMobileHistoryFeatureTap?: () => void;
+  onMobileLiveMarkerTap?: () => void;
 };
 
 function personKey(loc: RecorderLocation): string {
@@ -112,6 +115,9 @@ export function TrackerMap({
   onHistorySelectionChange,
   mobileSheetHeightPx = 0,
   mobileLayout = false,
+  onMobileMapBackgroundTap,
+  onMobileHistoryFeatureTap,
+  onMobileLiveMarkerTap,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapInstance = useRef<maplibregl.Map | null>(null);
@@ -126,6 +132,16 @@ export function TrackerMap({
   const selectionCameraKey = useRef<string | null>(null);
   const onHistorySelectionChangeRef = useRef(onHistorySelectionChange);
   onHistorySelectionChangeRef.current = onHistorySelectionChange;
+  const mobileLayoutRef = useRef(mobileLayout);
+  mobileLayoutRef.current = mobileLayout;
+  const onMobileMapBackgroundTapRef = useRef(onMobileMapBackgroundTap);
+  onMobileMapBackgroundTapRef.current = onMobileMapBackgroundTap;
+  const onMobileHistoryFeatureTapRef = useRef(onMobileHistoryFeatureTap);
+  onMobileHistoryFeatureTapRef.current = onMobileHistoryFeatureTap;
+  const onMobileLiveMarkerTapRef = useRef(onMobileLiveMarkerTap);
+  onMobileLiveMarkerTapRef.current = onMobileLiveMarkerTap;
+  /** Layer feature clicks also emit a generic map click; ignore that follow-up. */
+  const historyFeatureClickAtRef = useRef(0);
   const historyPopupRef = useRef<maplibregl.Popup | null>(null);
   const historyRef = useRef(history);
   historyRef.current = history;
@@ -145,6 +161,16 @@ export function TrackerMap({
   const spread = useMemo(
     () => spreadCoincident(visibleLocations),
     [visibleLocations],
+  );
+
+  const selectPersonFromMap = useCallback(
+    (key: string) => {
+      onSelect(key);
+      if (mobileLayoutRef.current) {
+        onMobileLiveMarkerTapRef.current?.();
+      }
+    },
+    [onSelect],
   );
 
   const index = useMemo(() => {
@@ -651,25 +677,30 @@ export function TrackerMap({
       const kind = props?.selectionKind as SelectableKind | "" | undefined;
       const id = props?.selectionId as string | undefined;
       if (!kind || !id) return;
-      const current = historyRef.current?.selection ?? null;
-      onHistorySelectionChangeRef.current(
-        toggleSelection(current, { kind, id }),
-      );
+      onHistorySelectionChangeRef.current({ kind, id });
     };
 
     const onDotClick = (e: maplibregl.MapLayerMouseEvent) => {
       const feat = e.features?.[0];
       if (feat) {
         e.preventDefault();
+        historyFeatureClickAtRef.current = performance.now();
         pickSelection(feat.properties);
         openPopup(feat);
+        if (mobileLayoutRef.current) {
+          onMobileHistoryFeatureTapRef.current?.();
+        }
       }
     };
     const onLineClick = (e: maplibregl.MapLayerMouseEvent) => {
       const feat = e.features?.[0];
       if (feat) {
         e.preventDefault();
+        historyFeatureClickAtRef.current = performance.now();
         pickSelection(feat.properties);
+        if (mobileLayoutRef.current) {
+          onMobileHistoryFeatureTapRef.current?.();
+        }
       }
     };
     const onEnter = (e: maplibregl.MapLayerMouseEvent) => {
@@ -688,8 +719,11 @@ export function TrackerMap({
       const hits = map.queryRenderedFeatures(e.point, {
         layers: [TRACK_DOTS_LAYER, TRACK_LAYER, TRACK_DASHED_LAYER],
       });
-      if (hits.length === 0) {
-        onHistorySelectionChangeRef.current(null);
+      if (hits.length > 0) return;
+      if (performance.now() - historyFeatureClickAtRef.current < 250) return;
+      onHistorySelectionChangeRef.current(null);
+      if (mobileLayoutRef.current) {
+        onMobileMapBackgroundTapRef.current?.();
       }
     };
 
@@ -720,6 +754,19 @@ export function TrackerMap({
       historyPopupRef.current?.remove();
     };
   }, [historyMode, mapReady, historyVisualKey]);
+
+  useEffect(() => {
+    const map = mapInstance.current;
+    if (!map || !mapReady || !mobileLayout || historyMode) return;
+
+    const onMapClick = () => {
+      onMobileMapBackgroundTapRef.current?.();
+    };
+    map.on("click", onMapClick);
+    return () => {
+      map.off("click", onMapClick);
+    };
+  }, [mapReady, mobileLayout, historyMode]);
 
   const mountAvatar = (mount: HTMLElement, loc: SpreadLocation) => {
     const key = personKey(loc);
@@ -800,7 +847,7 @@ export function TrackerMap({
           el,
           map,
           markersRef,
-          () => onSelect(key),
+          () => selectPersonFromMap(key),
         );
       }
       markersRef.current.forEach((m, id) => {
@@ -884,7 +931,7 @@ export function TrackerMap({
         el,
         map,
         markersRef,
-        () => onSelect(key),
+        () => selectPersonFromMap(key),
       );
       active.add(key);
     });
@@ -897,7 +944,7 @@ export function TrackerMap({
         avatarRootsRef.current.delete(id);
       }
     });
-  }, [index, zoom, spread, selectedKey, onSelect, mapReady, historyMode]);
+  }, [index, zoom, spread, selectedKey, selectPersonFromMap, mapReady, historyMode]);
 
   useEffect(() => {
     for (const loc of spread) {

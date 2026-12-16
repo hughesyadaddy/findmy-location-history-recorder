@@ -37,6 +37,8 @@ type Props = {
   selection: HistorySelection | null;
   onSelectionChange: (selection: HistorySelection | null) => void;
   scrollToSelectionKey?: string | null;
+  /** When false (minimized sheet), defer scrolling selected row into view. */
+  panelExpanded?: boolean;
 };
 
 export function HistoryPanel({
@@ -52,6 +54,7 @@ export function HistoryPanel({
   selection,
   onSelectionChange,
   scrollToSelectionKey,
+  panelExpanded = true,
 }: Props) {
   const loadingRef = useRef(false);
   const [loading, setLoading] = useState(false);
@@ -130,10 +133,10 @@ export function HistoryPanel({
   }, [trackPoints, legs, timeline]);
 
   useEffect(() => {
-    if (!scrollToSelectionKey) return;
+    if (!scrollToSelectionKey || !panelExpanded) return;
     const btn = rowRefs.current.get(scrollToSelectionKey);
     btn?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [scrollToSelectionKey]);
+  }, [scrollToSelectionKey, panelExpanded]);
 
   useEffect(
     () => () => {

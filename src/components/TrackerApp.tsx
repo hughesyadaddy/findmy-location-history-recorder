@@ -20,7 +20,10 @@ import { useUrlState } from "@/hooks/useUrlState";
 import { resolveRecorderClient } from "@/lib/api/client";
 import type { RecorderLocation } from "@/lib/api/types";
 import { deviceKey, displayName } from "@/lib/api/types";
-import { snapToHeightPx } from "@/lib/layout/bottomSheetSnap";
+import {
+  snapToHeightPx,
+  type SheetSnap,
+} from "@/lib/layout/bottomSheetSnap";
 import {
   DEVICE_NAME,
   isMockEnabled,
@@ -30,6 +33,7 @@ import {
   type HistorySelection,
   selectionKey,
 } from "@/lib/history/timelineSelection";
+import { timelineItemPeekTitle } from "@/lib/history/timelinePeek";
 import { createLiveUpdates } from "@/lib/live/websocket";
 import { resetMockStore } from "@/lib/mock/store";
 import type { HistoryRangeParam } from "@/lib/urlState";
@@ -53,6 +57,7 @@ export function TrackerApp() {
       ? snapToHeightPx("half", window.innerHeight, 0)
       : 400,
   );
+  const [mobileSheetSnap, setMobileSheetSnap] = useState<SheetSnap>("half");
 
   const personDirectory = useMemo(
     () =>
@@ -151,12 +156,6 @@ export function TrackerApp() {
     }
   }, [urlState.s, historyOverlay, historySelection, applyPatch]);
 
-  useEffect(() => {
-    if (historySelection && !isDesktop) {
-      bottomSheetRef.current?.expandForTimeline();
-    }
-  }, [historySelection, isDesktop]);
-
   const handleHistoryLoaded = useCallback((overlay: HistoryTrackPayload | null) => {
     setHistoryOverlay(overlay);
   }, []);
@@ -194,6 +193,28 @@ export function TrackerApp() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [historyOpen, urlState.s, applyPatch]);
+
+  const handleMobileMapBackgroundTap = useCallback(() => {
+    bottomSheetRef.current?.minimize();
+  }, []);
+
+  const handleMobileHistoryFeatureTap = useCallback(() => {
+    bottomSheetRef.current?.minimize();
+  }, []);
+
+  const handleMobileLiveMarkerTap = useCallback(() => {
+    if (bottomSheetRef.current?.getSnap() === "minimized") {
+      bottomSheetRef.current.expandToHalf();
+    }
+  }, []);
+
+  const mobileSheetPeek = useMemo(() => {
+    if (!historySelection || !historyOverlay?.timeline) return null;
+    const item = historyOverlay.timeline.find(
+      (i) => i.id === historySelection.id && i.kind === historySelection.kind,
+    );
+    return item ? timelineItemPeekTitle(item) : null;
+  }, [historySelection, historyOverlay?.timeline]);
 
   const mobileSheetTitle = useMemo(() => {
     if (historyOpen && selected) {
@@ -235,6 +256,7 @@ export function TrackerApp() {
         selection={historySelection}
         onSelectionChange={handleHistorySelectionChange}
         scrollToSelectionKey={scrollToSelectionKey}
+        panelExpanded={mobileSheetSnap !== "minimized"}
       />
     );
 
@@ -267,6 +289,15 @@ export function TrackerApp() {
           onHistorySelectionChange={handleHistorySelectionChange}
           mobileLayout={!isDesktop}
           mobileSheetHeightPx={isDesktop ? 0 : mobileSheetHeightPx}
+          onMobileMapBackgroundTap={
+            isDesktop ? undefined : handleMobileMapBackgroundTap
+          }
+          onMobileHistoryFeatureTap={
+            isDesktop ? undefined : handleMobileHistoryFeatureTap
+          }
+          onMobileLiveMarkerTap={
+            isDesktop ? undefined : handleMobileLiveMarkerTap
+          }
         />
       </div>
 
@@ -302,9 +333,13 @@ export function TrackerApp() {
           <BottomSheet
             ref={bottomSheetRef}
             title={mobileSheetTitle}
+            minimizedPeek={mobileSheetPeek}
             mock={mock}
             onFitAll={() => mapHandle.current?.fitAll(people)}
-            onHeightChange={(px) => setMobileSheetHeightPx(px)}
+            onHeightChange={(px, snap) => {
+              setMobileSheetHeightPx(px);
+              setMobileSheetSnap(snap);
+            }}
           >
             {historyPanel ? (
               <HistoryPanelErrorBoundary onBack={closeHistory}>
