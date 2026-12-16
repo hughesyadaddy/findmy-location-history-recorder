@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { MobileDocumentEffects } from "@/components/layout/MobileDocumentEffects";
 import { getBasePath } from "@/lib/config";
 
 const basePath = getBasePath();
@@ -26,6 +27,8 @@ export const viewport: Viewport = {
   ],
   width: "device-width",
   initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
   viewportFit: "cover",
 };
 
@@ -35,8 +38,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body className="min-h-[100dvh] antialiased">{children}</body>
+    <html lang="en" className="fmt-root">
+      <body className="fmt-body antialiased">
+        <MobileDocumentEffects />
+        {children}
+      </body>
     </html>
   );
 }

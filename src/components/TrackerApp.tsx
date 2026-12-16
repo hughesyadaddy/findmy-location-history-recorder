@@ -18,7 +18,8 @@ import { PeopleList } from "@/components/people/PeopleList";
 import { ProfileCard } from "@/components/people/ProfileCard";
 import { resolveRecorderClient } from "@/lib/api/client";
 import type { RecorderLocation } from "@/lib/api/types";
-import { deviceKey } from "@/lib/api/types";
+import { deviceKey, displayName } from "@/lib/api/types";
+import { snapToHeightPx } from "@/lib/layout/bottomSheetSnap";
 import {
   DEVICE_NAME,
   isMockEnabled,
@@ -61,6 +62,11 @@ export function TrackerApp() {
   const mapHandle = useRef<TrackerMapHandle | null>(null);
   const bottomSheetRef = useRef<BottomSheetHandle | null>(null);
   const flownToKeyRef = useRef<string | null>(null);
+  const [mobileSheetHeightPx, setMobileSheetHeightPx] = useState(() =>
+    typeof window !== "undefined"
+      ? snapToHeightPx("half", window.innerHeight, 0)
+      : 400,
+  );
 
   const flyToSelectionOnce = useCallback((key: string, lon: number, lat: number) => {
     if (flownToKeyRef.current === key) return;
@@ -159,6 +165,14 @@ export function TrackerApp() {
     return () => window.removeEventListener("keydown", onKey);
   }, [view]);
 
+  const mobileSheetTitle = useMemo(() => {
+    if (view === "history" && selected) {
+      return `${displayName(selected)} · History`;
+    }
+    if (selected) return displayName(selected);
+    return "Find My Tracker";
+  }, [view, selected]);
+
   const historyForMap = useMemo(() => {
     if (view !== "history" || !historyOverlay) return null;
     return {
@@ -206,6 +220,8 @@ export function TrackerApp() {
           historyMode={view === "history"}
           history={historyForMap}
           onHistorySelectionChange={handleHistorySelectionChange}
+          mobileLayout={!isDesktop}
+          mobileSheetHeightPx={isDesktop ? 0 : mobileSheetHeightPx}
         />
       </div>
 
@@ -256,16 +272,14 @@ export function TrackerApp() {
             </FloatingPanel>
           </div>
         ) : (
-          <>
-            <div className="p-3">
-              <AppHeader
-                mock={mock}
-                onFitAll={() => mapHandle.current?.fitAll(people)}
-              />
-            </div>
-            <div className="flex-1" />
-            <BottomSheet ref={bottomSheetRef}>
-              {view === "history" && historyPanelCommon ? (
+          <BottomSheet
+            ref={bottomSheetRef}
+            title={mobileSheetTitle}
+            mock={mock}
+            onFitAll={() => mapHandle.current?.fitAll(people)}
+            onHeightChange={(px) => setMobileSheetHeightPx(px)}
+          >
+            {view === "history" && historyPanelCommon ? (
                 <HistoryPanelErrorBoundary
                   onBack={() => {
                     setView("live");
@@ -299,8 +313,7 @@ export function TrackerApp() {
                   />
                 </>
               )}
-            </BottomSheet>
-          </>
+          </BottomSheet>
         )}
       </div>
     </div>

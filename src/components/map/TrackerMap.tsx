@@ -27,6 +27,7 @@ import {
   type SelectableKind,
 } from "@/lib/history/timelineSelection";
 import type { TimelineItem } from "@/lib/track/segment";
+import { mapFitPadding } from "@/lib/map/mapFitPadding";
 import { smoothTowards } from "@/lib/map/interpolate";
 import { spreadCoincident, type SpreadLocation } from "@/lib/map/spread";
 import type { TrackPoint } from "@/lib/track/filter";
@@ -68,6 +69,9 @@ type Props = {
   historyMode: boolean;
   history: HistoryOverlay | null;
   onHistorySelectionChange: (selection: HistorySelection | null) => void;
+  /** Height of mobile bottom sheet (px), for fit/fly padding. */
+  mobileSheetHeightPx?: number;
+  mobileLayout?: boolean;
 };
 
 function personKey(loc: RecorderLocation): string {
@@ -106,6 +110,8 @@ export function TrackerMap({
   historyMode,
   history,
   onHistorySelectionChange,
+  mobileSheetHeightPx = 0,
+  mobileLayout = false,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapInstance = useRef<maplibregl.Map | null>(null);
@@ -164,6 +170,24 @@ export function TrackerMap({
     return sc;
   }, [spread, historyMode]);
 
+  useEffect(() => {
+    const map = mapInstance.current;
+    if (!map || !mapReady) return;
+    map.resize();
+  }, [mapReady, mobileSheetHeightPx, mobileLayout]);
+
+  const insetRef = useRef({ bottom: mobileSheetHeightPx, mobile: mobileLayout });
+  insetRef.current = { bottom: mobileSheetHeightPx, mobile: mobileLayout };
+
+  const getPadding = useCallback(
+    () =>
+      mapFitPadding(
+        { bottom: insetRef.current.bottom },
+        { mobile: insetRef.current.mobile },
+      ),
+    [],
+  );
+
   const flyTo = useCallback((lon: number, lat: number, z = 14) => {
     mapInstance.current?.flyTo({
       center: [lon, lat],
@@ -171,8 +195,9 @@ export function TrackerMap({
       duration: 1400,
       essential: true,
       curve: 1.35,
+      padding: getPadding(),
     });
-  }, []);
+  }, [getPadding]);
 
   const fitAll = useCallback((locs: RecorderLocation[]) => {
     const map = mapInstance.current;
@@ -183,8 +208,12 @@ export function TrackerMap({
     }
     const bounds = new maplibregl.LngLatBounds();
     locs.forEach((l) => bounds.extend([l.lon, l.lat]));
-    map.fitBounds(bounds, { padding: { top: 80, bottom: 120, left: 48, right: 400 }, maxZoom: 11, duration: 900 });
-  }, [flyTo]);
+    map.fitBounds(bounds, {
+      padding: getPadding(),
+      maxZoom: 11,
+      duration: 900,
+    });
+  }, [flyTo, getPadding]);
 
   const fitTrack = useCallback(
     (points: TrackPoint[]) => {
@@ -197,12 +226,12 @@ export function TrackerMap({
       const bounds = new maplibregl.LngLatBounds();
       points.forEach((p) => bounds.extend([p.lon, p.lat]));
       map.fitBounds(bounds, {
-        padding: { top: 72, bottom: 200, left: 56, right: 400 },
+        padding: getPadding(),
         maxZoom: 14,
         duration: 900,
       });
     },
-    [flyTo],
+    [flyTo, getPadding],
   );
 
   const waitMapIdle = useCallback((): Promise<void> => {
@@ -299,6 +328,10 @@ export function TrackerMap({
         return;
       }
       mapInstance.current = map;
+      if (typeof window !== "undefined") {
+        (window as unknown as { __fmtMapInstance?: maplibregl.Map }).__fmtMapInstance =
+          map;
+      }
       setMapReady(true);
       const syncZoom = () => {
         const z = map.getZoom();
@@ -532,7 +565,7 @@ export function TrackerMap({
       const bounds = new maplibregl.LngLatBounds();
       target.fitPoints.forEach((p) => bounds.extend([p.lon, p.lat]));
       map.fitBounds(bounds, {
-        padding: { top: 72, bottom: 200, left: 56, right: 400 },
+        padding: getPadding(),
         maxZoom: history.selection.kind === "trip" ? 14 : 15.5,
         duration: 900,
       });
@@ -542,9 +575,17 @@ export function TrackerMap({
         zoom: 15.5,
         duration: 900,
         essential: true,
+        padding: getPadding(),
       });
     }
-  }, [historyMode, history?.selection, history?.timeline, history?.points]);
+  }, [
+    historyMode,
+    history?.selection,
+    history?.timeline,
+    history?.points,
+    getPadding,
+    mobileSheetHeightPx,
+  ]);
 
   useEffect(() => {
     if (!history?.selection) {
@@ -892,7 +933,10 @@ export function TrackerMap({
   }, [spread]);
 
   return (
-    <div className="relative h-full w-full bg-[var(--map-fallback)]">
+    <div
+      id="fmt-map-container"
+      className="relative h-full w-full bg-[var(--map-fallback)]"
+    >
       <div
         ref={containerRef}
         className="h-full w-full"

@@ -220,7 +220,7 @@ export function HistoryPanel({
             type="date"
             value={customDate}
             onChange={(e) => setCustomDate(e.target.value)}
-            className="fmt-select text-xs"
+            className="fmt-select"
           />
         )}
       </div>
