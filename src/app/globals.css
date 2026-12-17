@@ -215,6 +215,21 @@ textarea {
   margin-bottom: 0.25rem;
 }
 
+.fmt-category-pill {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  border-radius: 9999px;
+  padding: 0.1rem 0.45rem;
+  font-size: 0.625rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
 .fmt-gap-banner {
   margin: 0.5rem 0;
   border-radius: 0.75rem;

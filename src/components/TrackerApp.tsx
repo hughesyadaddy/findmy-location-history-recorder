@@ -34,6 +34,10 @@ import {
   selectionKey,
 } from "@/lib/history/timelineSelection";
 import { timelineItemPeekTitle } from "@/lib/history/timelinePeek";
+import {
+  buildStopPlaceKey,
+  type ResolvedStopPlace,
+} from "@/lib/api/places";
 import { createLiveUpdates } from "@/lib/live/websocket";
 import { resetMockStore } from "@/lib/mock/store";
 import type { HistoryRangeParam } from "@/lib/urlState";
@@ -49,6 +53,9 @@ export function TrackerApp() {
     null,
   );
   const [playTst, setPlayTst] = useState<number | null>(null);
+  const [stopPlaces, setStopPlaces] = useState<Record<string, ResolvedStopPlace>>(
+    {},
+  );
   const mapHandle = useRef<TrackerMapHandle | null>(null);
   const bottomSheetRef = useRef<BottomSheetHandle | null>(null);
   const flownToKeyRef = useRef<string | null>(null);
@@ -222,8 +229,13 @@ export function TrackerApp() {
     const item = historyOverlay.timeline.find(
       (i) => i.id === historySelection.id && i.kind === historySelection.kind,
     );
-    return item ? timelineItemPeekTitle(item) : null;
-  }, [historySelection, historyOverlay?.timeline]);
+    if (!item) return null;
+    if (item.kind === "stop") {
+      const place = stopPlaces[buildStopPlaceKey(item)];
+      return timelineItemPeekTitle(item, place);
+    }
+    return timelineItemPeekTitle(item);
+  }, [historySelection, historyOverlay?.timeline, stopPlaces]);
 
   const mobileSheetTitle = useMemo(() => {
     if (historyOpen && selected) {
@@ -266,6 +278,7 @@ export function TrackerApp() {
         onSelectionChange={handleHistorySelectionChange}
         scrollToSelectionKey={scrollToSelectionKey}
         panelExpanded={mobileSheetSnap !== "minimized"}
+        onStopPlacesChange={setStopPlaces}
       />
     );
 

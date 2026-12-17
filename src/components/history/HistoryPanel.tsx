@@ -23,6 +23,13 @@ import type { HistorySelection } from "@/lib/history/timelineSelection";
 import { selectionKey, toggleSelection } from "@/lib/history/timelineSelection";
 import type { HistoryTrackPayload } from "@/components/map/TrackerMap";
 import type { HistoryRangeParam } from "@/lib/urlState";
+import {
+  buildStopPlaceKey,
+  resolveStopPlaces,
+  type ResolvedStopPlace,
+} from "@/lib/api/places";
+import { formatStopPlaceDisplay } from "@/lib/history/stopPlaceDisplay";
+import type { Stop } from "@/lib/track/segment";
 
 type Props = {
   people: RecorderLocation[];
@@ -39,6 +46,7 @@ type Props = {
   scrollToSelectionKey?: string | null;
   /** When false (minimized sheet), defer scrolling selected row into view. */
   panelExpanded?: boolean;
+  onStopPlacesChange?: (places: Record<string, ResolvedStopPlace>) => void;
 };
 
 export function HistoryPanel({
@@ -55,9 +63,14 @@ export function HistoryPanel({
   onSelectionChange,
   scrollToSelectionKey,
   panelExpanded = true,
+  onStopPlacesChange,
 }: Props) {
   const loadingRef = useRef(false);
   const [loading, setLoading] = useState(false);
+  const [placesLoading, setPlacesLoading] = useState(false);
+  const [stopPlaces, setStopPlaces] = useState<Record<string, ResolvedStopPlace>>(
+    {},
+  );
   const [points, setPoints] = useState<RecorderLocation[]>([]);
   const playRef = useRef<number | null>(null);
   const rowRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -117,6 +130,38 @@ export function HistoryPanel({
     () => buildHistoryTimeline(trackPoints),
     [trackPoints],
   );
+
+  const stopItems = useMemo(
+    () => timeline.filter((i): i is Stop => i.kind === "stop"),
+    [timeline],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!stopItems.length) {
+      setStopPlaces({});
+      onStopPlacesChange?.({});
+      return;
+    }
+    setPlacesLoading(true);
+    void resolveStopPlaces(
+      person.username,
+      stopItems.map((s) => ({
+        lat: s.lat,
+        lon: s.lon,
+        arriveTst: s.arriveTst,
+        leaveTst: s.leaveTst,
+      })),
+    ).then((resolved) => {
+      if (cancelled) return;
+      setStopPlaces(resolved);
+      setPlacesLoading(false);
+      onStopPlacesChange?.(resolved);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [stopItems, person.username, onStopPlacesChange]);
 
   useEffect(() => {
     if (!trackPoints.length) {
@@ -316,6 +361,12 @@ export function HistoryPanel({
           <TimelineRow
             key={item.id}
             item={item}
+            place={
+              item.kind === "stop"
+                ? stopPlaces[buildStopPlaceKey(item)]
+                : undefined
+            }
+            placesLoading={item.kind === "stop" && placesLoading}
             selected={
               selection?.id === item.id && selection.kind === item.kind
             }
@@ -347,13 +398,56 @@ export function HistoryPanel({
   );
 }
 
+function StopPlaceLines({
+  placeLabel,
+  place,
+  loading,
+}: {
+  placeLabel: string;
+  place: ResolvedStopPlace | undefined;
+  loading: boolean;
+}) {
+  const display = formatStopPlaceDisplay(placeLabel, place, loading);
+  const resolved = place !== undefined;
+  const primary = resolved
+    ? display.title
+    : loading
+      ? `${placeLabel} · …`
+      : placeLabel;
+  const mutedOnly = !resolved;
+
+  return (
+    <div className="mt-1 min-h-[2.25rem] space-y-0.5">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span
+          className={`text-xs leading-snug ${resolved ? "font-medium text-[var(--foreground)]" : "text-[var(--muted)]"}`}
+        >
+          {primary}
+        </span>
+        {resolved && display.categoryLabel ? (
+          <span className="fmt-category-pill">{display.categoryLabel}</span>
+        ) : null}
+      </div>
+      {resolved && display.addressLine ? (
+        <p className="text-xs leading-snug text-[var(--muted)]">
+          {display.addressLine}
+        </p>
+      ) : mutedOnly && !loading ? null : null}
+    </div>
+  );
+}
+
 function TimelineRow({
   item,
+  place,
+  placesLoading,
   selected,
   onPress,
   registerRef,
 }: {
   item: TimelineItem;
+  place?: ResolvedStopPlace;
+  placesLoading?: boolean;
   selected: boolean;
   onPress: () => void;
   registerRef: (el: HTMLButtonElement | null) => void;
@@ -377,7 +471,11 @@ function TimelineRow({
             {formatTstClock(item.leaveTst)} ·{" "}
             {formatDurationSeconds(item.leaveTst - item.arriveTst)}
           </p>
-          <p className="mt-1 text-xs text-[var(--muted)]">{item.placeLabel}</p>
+          <StopPlaceLines
+            placeLabel={item.placeLabel}
+            place={place}
+            loading={Boolean(placesLoading && !place)}
+          />
         </button>
       </li>
     );

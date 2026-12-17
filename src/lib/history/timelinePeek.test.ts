@@ -17,6 +17,18 @@ describe("timelineItemPeekTitle", () => {
     expect(timelineItemPeekTitle(stop)).toContain("Stop");
     expect(timelineItemPeekTitle(stop)).toContain("Home");
 
+    expect(
+      timelineItemPeekTitle(stop, {
+        name: "Equinox SoHo",
+        category: "gym",
+        categoryLabel: "Gym",
+        address: "69 Mercer St",
+        nearby: [],
+        source: "google",
+        confidence: "high",
+      }),
+    ).toContain("Equinox SoHo · Gym");
+
     const trip: TimelineItem = {
       kind: "trip",
       id: "t-1",
