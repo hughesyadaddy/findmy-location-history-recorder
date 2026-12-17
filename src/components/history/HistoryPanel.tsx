@@ -27,9 +27,11 @@ import {
   buildStopPlaceKey,
   resolveStopPlaces,
   type ResolvedStopPlace,
+  type StopPlaceInput,
 } from "@/lib/api/places";
 import { formatStopPlaceDisplay } from "@/lib/history/stopPlaceDisplay";
 import type { Stop } from "@/lib/track/segment";
+import { PlaceCorrectionPopover } from "@/components/history/PlaceCorrectionPopover";
 
 type Props = {
   people: RecorderLocation[];
@@ -66,6 +68,7 @@ export function HistoryPanel({
   onStopPlacesChange,
 }: Props) {
   const loadingRef = useRef(false);
+  const placesResolveGenRef = useRef(0);
   const [loading, setLoading] = useState(false);
   const [placesLoading, setPlacesLoading] = useState(false);
   const [stopPlaces, setStopPlaces] = useState<Record<string, ResolvedStopPlace>>(
@@ -73,7 +76,8 @@ export function HistoryPanel({
   );
   const [points, setPoints] = useState<RecorderLocation[]>([]);
   const playRef = useRef<number | null>(null);
-  const rowRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const rowRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const [correctionStopId, setCorrectionStopId] = useState<string | null>(null);
 
   const range = useMemo(
     () => historyRangeFromParam(historyRange),
@@ -136,8 +140,32 @@ export function HistoryPanel({
     [timeline],
   );
 
+  const stopInputs = useMemo(
+    () =>
+      stopItems.map((s) => ({
+        lat: s.lat,
+        lon: s.lon,
+        arriveTst: s.arriveTst,
+        leaveTst: s.leaveTst,
+      })),
+    [stopItems],
+  );
+
+  const mergeStopPlaces = useCallback(
+    (patch: Record<string, ResolvedStopPlace>) => {
+      placesResolveGenRef.current += 1;
+      setStopPlaces((prev) => {
+        const next = { ...prev, ...patch };
+        onStopPlacesChange?.(next);
+        return next;
+      });
+    },
+    [onStopPlacesChange],
+  );
+
   useEffect(() => {
     let cancelled = false;
+    const gen = ++placesResolveGenRef.current;
     if (!stopItems.length) {
       setStopPlaces({});
       onStopPlacesChange?.({});
@@ -153,10 +181,13 @@ export function HistoryPanel({
         leaveTst: s.leaveTst,
       })),
     ).then((resolved) => {
-      if (cancelled) return;
-      setStopPlaces(resolved);
+      if (cancelled || gen !== placesResolveGenRef.current) return;
+      setStopPlaces((prev) => {
+        const next = { ...resolved, ...prev };
+        onStopPlacesChange?.(next);
+        return next;
+      });
       setPlacesLoading(false);
-      onStopPlacesChange?.(resolved);
     });
     return () => {
       cancelled = true;
@@ -370,6 +401,14 @@ export function HistoryPanel({
             selected={
               selection?.id === item.id && selection.kind === item.kind
             }
+            personUser={person.username}
+            stopInputs={stopInputs}
+            correctionOpen={item.kind === "stop" && correctionStopId === item.id}
+            onOpenCorrection={() =>
+              item.kind === "stop" && setCorrectionStopId(item.id)
+            }
+            onCloseCorrection={() => setCorrectionStopId(null)}
+            onStopPlacesPatch={mergeStopPlaces}
             registerRef={(el) => {
               const mapKey = selectionKey({
                 kind: item.kind,
@@ -402,10 +441,12 @@ function StopPlaceLines({
   placeLabel,
   place,
   loading,
+  isOverride,
 }: {
   placeLabel: string;
   place: ResolvedStopPlace | undefined;
   loading: boolean;
+  isOverride?: boolean;
 }) {
   const display = formatStopPlaceDisplay(placeLabel, place, loading);
   const resolved = place !== undefined;
@@ -422,6 +463,11 @@ function StopPlaceLines({
         <span
           className={`text-xs leading-snug ${resolved ? "font-medium text-[var(--foreground)]" : "text-[var(--muted)]"}`}
         >
+          {isOverride ? (
+            <span className="mr-1 inline text-[var(--accent)]" aria-hidden>
+              ✓
+            </span>
+          ) : null}
           {primary}
         </span>
         {resolved && display.categoryLabel ? (
@@ -444,39 +490,83 @@ function TimelineRow({
   selected,
   onPress,
   registerRef,
+  personUser = "",
+  stopInputs = [],
+  correctionOpen = false,
+  onOpenCorrection = () => {},
+  onCloseCorrection = () => {},
+  onStopPlacesPatch = () => {},
 }: {
   item: TimelineItem;
   place?: ResolvedStopPlace;
   placesLoading?: boolean;
   selected: boolean;
   onPress: () => void;
-  registerRef: (el: HTMLButtonElement | null) => void;
+  registerRef: (el: HTMLElement | null) => void;
+  personUser?: string;
+  stopInputs?: StopPlaceInput[];
+  correctionOpen?: boolean;
+  onOpenCorrection?: () => void;
+  onCloseCorrection?: () => void;
+  onStopPlacesPatch?: (patch: Record<string, ResolvedStopPlace>) => void;
 }) {
   const rowKey = `${item.kind}:${item.id}`;
 
   if (item.kind === "stop") {
     return (
       <li>
-        <button
-          type="button"
+        <div
           ref={registerRef}
           data-timeline-key={rowKey}
           data-timeline-selected={selected ? "true" : "false"}
-          aria-pressed={selected}
-          className={`fmt-timeline-card fmt-timeline-selectable ${selected ? "fmt-timeline-selected" : ""}`}
-          onClick={onPress}
+          className={`fmt-timeline-card ${selected ? "fmt-timeline-selected" : ""}`}
         >
-          <p className="text-sm font-medium leading-snug">
-            Stop · {formatTstClock(item.arriveTst)} –{" "}
-            {formatTstClock(item.leaveTst)} ·{" "}
-            {formatDurationSeconds(item.leaveTst - item.arriveTst)}
-          </p>
-          <StopPlaceLines
-            placeLabel={item.placeLabel}
-            place={place}
-            loading={Boolean(placesLoading && !place)}
-          />
-        </button>
+          <div className="flex items-start gap-2">
+            <div
+              role="button"
+              tabIndex={0}
+              aria-pressed={selected}
+              className="fmt-timeline-selectable min-w-0 flex-1 text-left"
+              onClick={onPress}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onPress();
+                }
+              }}
+            >
+              <p className="text-sm font-medium leading-snug">
+                Stop · {formatTstClock(item.arriveTst)} –{" "}
+                {formatTstClock(item.leaveTst)} ·{" "}
+                {formatDurationSeconds(item.leaveTst - item.arriveTst)}
+              </p>
+              <StopPlaceLines
+                placeLabel={item.placeLabel}
+                place={place}
+                loading={Boolean(placesLoading && !place)}
+                isOverride={place?.source === "override"}
+              />
+            </div>
+            <button
+              type="button"
+              className="fmt-secondary-btn shrink-0 px-2 py-1 text-[11px]"
+              aria-label="Correct place"
+              onClick={() => onOpenCorrection()}
+            >
+              Fix
+            </button>
+          </div>
+          {correctionOpen ? (
+            <PlaceCorrectionPopover
+              user={personUser}
+              stop={item}
+              place={place}
+              allStops={stopInputs}
+              onUpdated={onStopPlacesPatch}
+              onClose={onCloseCorrection}
+            />
+          ) : null}
+        </div>
       </li>
     );
   }

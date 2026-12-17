@@ -9,6 +9,7 @@ export type StopPlaceDisplay = {
 
 function showNearPrefix(place: ResolvedStopPlace): boolean {
   return (
+    place.source !== "override" &&
     place.confidence === "medium" &&
     place.source !== "inferred" &&
     Boolean(place.name)

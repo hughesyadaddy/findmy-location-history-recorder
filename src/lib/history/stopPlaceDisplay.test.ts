@@ -43,6 +43,16 @@ describe("stopPlaceDisplay", () => {
     expect(d.title).toBe("Near Equinox SoHo");
   });
 
+  it("shows override names without Near prefix", () => {
+    const d = formatStopPlaceDisplay("coords", {
+      ...gym,
+      source: "override",
+      confidence: "high",
+      overrideId: 1,
+    }, false);
+    expect(d.title).toBe("Equinox SoHo");
+  });
+
   it("uses address when name is null", () => {
     const d = formatStopPlaceDisplay("coords", {
       ...gym,

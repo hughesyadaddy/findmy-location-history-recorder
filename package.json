@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:mobile": "node scripts/mobile-viewport.test.mjs",
     "test:url-state": "node scripts/url-state.test.mjs",
+    "test:place-correction": "node scripts/place-correction.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

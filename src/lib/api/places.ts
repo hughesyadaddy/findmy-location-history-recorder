@@ -1,3 +1,4 @@
+import { haversineMeters } from "@/lib/geo/haversine";
 import { apiUrl, isMockEnabled } from "@/lib/config";
 
 export type PlaceCategory =
@@ -20,8 +21,37 @@ export type PlaceCategory =
   | "residential"
   | "place";
 
+export const PLACE_CATEGORIES: ReadonlyArray<{
+  value: PlaceCategory;
+  label: string;
+}> = [
+  { value: "home", label: "Home" },
+  { value: "work", label: "Work" },
+  { value: "gym", label: "Gym" },
+  { value: "church", label: "Church" },
+  { value: "grocery", label: "Grocery" },
+  { value: "restaurant", label: "Restaurant" },
+  { value: "cafe", label: "Cafe" },
+  { value: "bar", label: "Bar" },
+  { value: "school", label: "School" },
+  { value: "hospital", label: "Medical" },
+  { value: "park", label: "Park" },
+  { value: "shopping", label: "Shopping" },
+  { value: "hotel", label: "Hotel" },
+  { value: "transit", label: "Transit" },
+  { value: "gas", label: "Gas" },
+  { value: "office", label: "Office" },
+  { value: "residential", label: "Residential" },
+  { value: "place", label: "Place" },
+] as const;
+
 export type PlaceConfidence = "high" | "medium" | "low";
-export type PlaceSource = "inferred" | "cache" | "google" | "fallback";
+export type PlaceSource =
+  | "override"
+  | "inferred"
+  | "cache"
+  | "google"
+  | "fallback";
 
 export type NearbyPlace = {
   name: string;
@@ -30,7 +60,8 @@ export type NearbyPlace = {
   distanceM: number;
 };
 
-export type ResolvedStopPlace = {
+/** Resolved place for a stop (API + UI). */
+export type StopPlaceResult = {
   name: string | null;
   category: PlaceCategory;
   categoryLabel: string;
@@ -38,7 +69,10 @@ export type ResolvedStopPlace = {
   nearby: NearbyPlace[];
   source: PlaceSource;
   confidence: PlaceConfidence;
+  overrideId?: number | null;
 };
+
+export type ResolvedStopPlace = StopPlaceResult;
 
 export type StopPlaceInput = {
   lat: number;
@@ -47,18 +81,86 @@ export type StopPlaceInput = {
   leaveTst: number;
 };
 
+export type PlaceOverrideScope = "person";
+
+export type PlaceOverride = {
+  id: number;
+  user: string;
+  lat: number;
+  lon: number;
+  radiusM: number;
+  name: string;
+  category: PlaceCategory;
+  categoryLabel: string;
+  scope: PlaceOverrideScope;
+};
+
+export type SavePlaceOverrideInput = {
+  user: string;
+  lat: number;
+  lon: number;
+  name: string;
+  category: PlaceCategory;
+  scope: PlaceOverrideScope;
+};
+
+export const OVERRIDE_RADIUS_M = 60;
+
+export function categoryLabelFor(category: PlaceCategory): string {
+  return (
+    PLACE_CATEGORIES.find((c) => c.value === category)?.label ??
+    category
+  );
+}
+
 export function buildStopPlaceKey(stop: StopPlaceInput): string {
   return `${stop.lat.toFixed(4)},${stop.lon.toFixed(4)}:${stop.arriveTst}`;
 }
 
+export function parseLatLonFromStopKey(stopKey: string): {
+  lat: number;
+  lon: number;
+} | null {
+  const [coords] = stopKey.split(":");
+  if (!coords) return null;
+  const [latRaw, lonRaw] = coords.split(",");
+  const lat = Number(latRaw);
+  const lon = Number(lonRaw);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  return { lat, lon };
+}
+
 type ResolveResponse = {
-  results: Record<string, ResolvedStopPlace>;
+  results: Record<string, StopPlaceResult>;
 };
 
-const memoryCache = new Map<string, ResolvedStopPlace>();
+type SaveOverrideResponse = {
+  ok: boolean;
+  override: PlaceOverride;
+};
+
+const memoryCache = new Map<string, StopPlaceResult>();
 const PLACES_TIMEOUT_MS = 10_000;
 
-const MOCK_PLACES: Omit<ResolvedStopPlace, "nearby">[] = [
+let mockOverrideSeq = 1;
+const mockOverrides: PlaceOverride[] = [];
+
+const DENSE_BUILDING_NEARBY: NearbyPlace[] = [
+  {
+    name: "Pure Eats",
+    category: "restaurant",
+    categoryLabel: "Restaurant",
+    distanceM: 18,
+  },
+  {
+    name: "Vibe Fitness BQE",
+    category: "gym",
+    categoryLabel: "Gym",
+    distanceM: 24,
+  },
+];
+
+const MOCK_PLACES: Omit<StopPlaceResult, "nearby">[] = [
   {
     name: "Home",
     category: "home",
@@ -76,12 +178,12 @@ const MOCK_PLACES: Omit<ResolvedStopPlace, "nearby">[] = [
     confidence: "high",
   },
   {
-    name: "Equinox Capitol Hill",
-    category: "gym",
-    categoryLabel: "Gym",
-    address: "814 E Pike St, Seattle",
+    name: "Pure Eats",
+    category: "restaurant",
+    categoryLabel: "Restaurant",
+    address: "120 Atlantic Ave, Brooklyn",
     source: "google",
-    confidence: "high",
+    confidence: "medium",
   },
   {
     name: "St. James Cathedral",
@@ -125,12 +227,47 @@ const MOCK_PLACES: Omit<ResolvedStopPlace, "nearby">[] = [
   },
 ];
 
-function mockPlaceForKey(key: string): ResolvedStopPlace {
+function userCacheKey(user: string, stop: StopPlaceInput): string {
+  return `${user}\x01${buildStopPlaceKey(stop)}`;
+}
+
+function findMockOverride(
+  user: string,
+  lat: number,
+  lon: number,
+): PlaceOverride | undefined {
+  return mockOverrides.find(
+    (o) =>
+      o.user === user &&
+      haversineMeters(o.lat, o.lon, lat, lon) <= o.radiusM,
+  );
+}
+
+export function placeFromOverride(override: PlaceOverride): StopPlaceResult {
+  return {
+    name: override.name,
+    category: override.category,
+    categoryLabel: override.categoryLabel,
+    address: null,
+    nearby: [],
+    source: "override",
+    confidence: "high",
+    overrideId: override.id,
+  };
+}
+
+function mockPlaceForKey(key: string): StopPlaceResult {
   let hash = 0;
   for (let i = 0; i < key.length; i++) {
     hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
   }
   const base = MOCK_PLACES[hash % MOCK_PLACES.length]!;
+  if (base.name === "Pure Eats") {
+    return {
+      ...base,
+      nearby: [...DENSE_BUILDING_NEARBY],
+    };
+  }
   if (base.name && hash % 5 === 0) {
     return {
       ...base,
@@ -148,14 +285,29 @@ function mockPlaceForKey(key: string): ResolvedStopPlace {
   return { ...base, nearby: [] };
 }
 
+function enrichMockNearby(place: StopPlaceResult): StopPlaceResult {
+  if (place.source === "override" || place.nearby.length >= 2) return place;
+  return { ...place, nearby: [...DENSE_BUILDING_NEARBY] };
+}
+
+function resolveOneStop(user: string, stop: StopPlaceInput): StopPlaceResult {
+  const override = findMockOverride(user, stop.lat, stop.lon);
+  if (override) return placeFromOverride(override);
+  const key = buildStopPlaceKey(stop);
+  return enrichMockNearby(mockPlaceForKey(key));
+}
+
 function mockResolve(
+  user: string,
   stops: readonly StopPlaceInput[],
-): Record<string, ResolvedStopPlace> {
-  const results: Record<string, ResolvedStopPlace> = {};
+): Record<string, StopPlaceResult> {
+  const results: Record<string, StopPlaceResult> = {};
   for (const stop of stops) {
     const key = buildStopPlaceKey(stop);
-    results[key] = memoryCache.get(key) ?? mockPlaceForKey(key);
-    memoryCache.set(key, results[key]!);
+    const cached = memoryCache.get(userCacheKey(user, stop));
+    const place = cached ?? resolveOneStop(user, stop);
+    memoryCache.set(userCacheKey(user, stop), place);
+    results[key] = place;
   }
   return results;
 }
@@ -163,7 +315,7 @@ function mockResolve(
 async function fetchResolve(
   user: string,
   stops: readonly StopPlaceInput[],
-): Promise<Record<string, ResolvedStopPlace>> {
+): Promise<Record<string, StopPlaceResult>> {
   const payload = {
     user,
     stops: stops.map((stop) => ({
@@ -190,19 +342,54 @@ async function fetchResolve(
   return data.results ?? {};
 }
 
-/** Resolve stop labels; uses in-memory cache and never throws. */
+/** Patch in-memory cache for all of a user's stops within radius of a point. */
+export function patchCachedStopsWithinRadius(
+  user: string,
+  lat: number,
+  lon: number,
+  place: StopPlaceResult,
+  stops: readonly StopPlaceInput[],
+): Record<string, StopPlaceResult> {
+  const updates: Record<string, StopPlaceResult> = {};
+  for (const stop of stops) {
+    if (haversineMeters(lat, lon, stop.lat, stop.lon) > OVERRIDE_RADIUS_M) {
+      continue;
+    }
+    const stopKey = buildStopPlaceKey(stop);
+    memoryCache.set(userCacheKey(user, stop), place);
+    updates[stopKey] = place;
+  }
+  return updates;
+}
+
+export function invalidateUserCacheNear(
+  user: string,
+  lat: number,
+  lon: number,
+): void {
+  for (const key of memoryCache.keys()) {
+    if (!key.startsWith(`${user}\x01`)) continue;
+    const stopKey = key.slice(user.length + 1);
+    const pos = parseLatLonFromStopKey(stopKey);
+    if (!pos) continue;
+    if (haversineMeters(lat, lon, pos.lat, pos.lon) <= OVERRIDE_RADIUS_M) {
+      memoryCache.delete(key);
+    }
+  }
+}
+
 export async function resolveStopPlaces(
   user: string,
   stops: readonly StopPlaceInput[],
-): Promise<Record<string, ResolvedStopPlace>> {
+): Promise<Record<string, StopPlaceResult>> {
   if (!stops.length) return {};
 
   const uncached: StopPlaceInput[] = [];
-  const out: Record<string, ResolvedStopPlace> = {};
+  const out: Record<string, StopPlaceResult> = {};
 
   for (const stop of stops) {
     const key = buildStopPlaceKey(stop);
-    const hit = memoryCache.get(key);
+    const hit = memoryCache.get(userCacheKey(user, stop));
     if (hit) out[key] = hit;
     else uncached.push(stop);
   }
@@ -211,11 +398,15 @@ export async function resolveStopPlaces(
 
   try {
     const fresh = isMockEnabled()
-      ? mockResolve(uncached)
+      ? mockResolve(user, uncached)
       : await fetchResolve(user, uncached);
-    for (const [key, place] of Object.entries(fresh)) {
-      memoryCache.set(key, place);
-      out[key] = place;
+    for (const stop of uncached) {
+      const key = buildStopPlaceKey(stop);
+      const place = fresh[key];
+      if (place) {
+        memoryCache.set(userCacheKey(user, stop), place);
+        out[key] = place;
+      }
     }
   } catch {
     return out;
@@ -224,11 +415,107 @@ export async function resolveStopPlaces(
   return out;
 }
 
-export function getCachedStopPlace(key: string): ResolvedStopPlace | undefined {
-  return memoryCache.get(key);
+export async function reResolveStopsNear(
+  user: string,
+  lat: number,
+  lon: number,
+  allStops: readonly StopPlaceInput[],
+): Promise<Record<string, StopPlaceResult>> {
+  const near = allStops.filter(
+    (s) => haversineMeters(lat, lon, s.lat, s.lon) <= OVERRIDE_RADIUS_M,
+  );
+  for (const stop of near) {
+    memoryCache.delete(userCacheKey(user, stop));
+  }
+  return resolveStopPlaces(user, near);
+}
+
+export async function savePlaceOverride(
+  input: SavePlaceOverrideInput,
+  allStops: readonly StopPlaceInput[],
+): Promise<Record<string, StopPlaceResult>> {
+  if (isMockEnabled()) {
+    mockOverrides.push({
+      id: mockOverrideSeq++,
+      user: input.user,
+      lat: input.lat,
+      lon: input.lon,
+      radiusM: OVERRIDE_RADIUS_M,
+      name: input.name.trim(),
+      category: input.category,
+      categoryLabel: categoryLabelFor(input.category),
+      scope: input.scope,
+    });
+    const ov = mockOverrides[mockOverrides.length - 1]!;
+    const place = placeFromOverride(ov);
+    return patchCachedStopsWithinRadius(
+      input.user,
+      input.lat,
+      input.lon,
+      place,
+      allStops,
+    );
+  }
+
+  const res = await fetch(apiUrl("/places-api/v1/overrides"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+    cache: "no-store",
+    signal: AbortSignal.timeout(PLACES_TIMEOUT_MS),
+  });
+  if (!res.ok) {
+    throw new Error(`save override failed: ${res.status}`);
+  }
+  const data = (await res.json()) as SaveOverrideResponse;
+  invalidateUserCacheNear(input.user, input.lat, input.lon);
+  const place = placeFromOverride(data.override);
+  return patchCachedStopsWithinRadius(
+    input.user,
+    input.lat,
+    input.lon,
+    place,
+    allStops,
+  );
+}
+
+export async function deletePlaceOverride(
+  id: number,
+  user: string,
+  anchor: { lat: number; lon: number },
+  allStops: readonly StopPlaceInput[],
+): Promise<Record<string, StopPlaceResult>> {
+  if (isMockEnabled()) {
+    const idx = mockOverrides.findIndex((o) => o.id === id);
+    if (idx >= 0) mockOverrides.splice(idx, 1);
+    invalidateUserCacheNear(user, anchor.lat, anchor.lon);
+    return reResolveStopsNear(user, anchor.lat, anchor.lon, allStops);
+  }
+
+  const res = await fetch(apiUrl(`/places-api/v1/overrides/${id}`), {
+    method: "DELETE",
+    credentials: "include",
+    cache: "no-store",
+    signal: AbortSignal.timeout(PLACES_TIMEOUT_MS),
+  });
+  if (!res.ok) {
+    throw new Error(`delete override failed: ${res.status}`);
+  }
+  invalidateUserCacheNear(user, anchor.lat, anchor.lon);
+  return reResolveStopsNear(user, anchor.lat, anchor.lon, allStops);
+}
+
+export function getCachedStopPlace(
+  user: string,
+  stop: StopPlaceInput,
+): StopPlaceResult | undefined {
+  return memoryCache.get(userCacheKey(user, stop));
 }
 
 /** @internal test helper */
 export function clearStopPlacesCache(): void {
   memoryCache.clear();
+  mockOverrides.length = 0;
+  mockOverrideSeq = 1;
 }

@@ -2,7 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildStopPlaceKey,
   clearStopPlacesCache,
+  deletePlaceOverride,
+  patchCachedStopsWithinRadius,
+  placeFromOverride,
   resolveStopPlaces,
+  savePlaceOverride,
 } from "@/lib/api/places";
 
 const stop = {
@@ -10,6 +14,13 @@ const stop = {
   lon: -74.00601,
   arriveTst: 1_700_000_000,
   leaveTst: 1_700_000_360,
+};
+
+const stopNearby = {
+  lat: 40.71284,
+  lon: -74.00605,
+  arriveTst: 1_700_001_000,
+  leaveTst: 1_700_001_360,
 };
 
 describe("places", () => {
@@ -55,5 +66,73 @@ describe("places", () => {
       Object.values(b)[0]?.categoryLabel,
     ]);
     expect(labels.size).toBeGreaterThan(0);
+  });
+
+  it("savePlaceOverride updates stops within 60 m", async () => {
+    vi.stubEnv("NEXT_PUBLIC_USE_MOCK", "1");
+    await resolveStopPlaces("evan", [stop, stopNearby]);
+    const patch = await savePlaceOverride(
+      {
+        user: "evan",
+        lat: stop.lat,
+        lon: stop.lon,
+        name: "Vibe Fitness BQE",
+        category: "gym",
+        scope: "person",
+      },
+      [stop, stopNearby],
+    );
+    expect(Object.keys(patch).length).toBe(2);
+    expect(patch[buildStopPlaceKey(stop)]?.source).toBe("override");
+    expect(patch[buildStopPlaceKey(stopNearby)]?.name).toBe("Vibe Fitness BQE");
+  });
+
+  it("deletePlaceOverride re-resolves after reset", async () => {
+    vi.stubEnv("NEXT_PUBLIC_USE_MOCK", "1");
+    await resolveStopPlaces("evan", [stop]);
+    const saved = await savePlaceOverride(
+      {
+        user: "evan",
+        lat: stop.lat,
+        lon: stop.lon,
+        name: "Custom Gym",
+        category: "gym",
+        scope: "person",
+      },
+      [stop],
+    );
+    const overrideId = saved[buildStopPlaceKey(stop)]?.overrideId;
+    expect(overrideId).toBeTruthy();
+    const again = await deletePlaceOverride(
+      overrideId!,
+      "evan",
+      { lat: stop.lat, lon: stop.lon },
+      [stop],
+    );
+    expect(again[buildStopPlaceKey(stop)]?.source).not.toBe("override");
+  });
+
+  it("patchCachedStopsWithinRadius applies one place blob", () => {
+    vi.stubEnv("NEXT_PUBLIC_USE_MOCK", "1");
+    const ov = placeFromOverride({
+      id: 9,
+      user: "evan",
+      lat: stop.lat,
+      lon: stop.lon,
+      radiusM: 60,
+      name: "Home",
+      category: "home",
+      categoryLabel: "Home",
+      scope: "person",
+    });
+    const patch = patchCachedStopsWithinRadius(
+      "evan",
+      stop.lat,
+      stop.lon,
+      ov,
+      [stop, stopNearby],
+    );
+    expect(patch[buildStopPlaceKey(stop)]?.name).toBe("Home");
+    expect(patch[buildStopPlaceKey(stopNearby)]?.name).toBe("Home");
   });
 });
