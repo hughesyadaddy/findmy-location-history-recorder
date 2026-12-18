@@ -23,10 +23,7 @@ export function useUrlState(personDirectory: readonly PersonDirectoryEntry[]) {
     return validateAppUrlState(parseUrlSearch(readSearch()), personDirectory);
   }, [personDirectory]);
 
-  const [state, setState] = useState<AppUrlState>(() => {
-    if (typeof window === "undefined") return EMPTY_URL_STATE;
-    return validateAppUrlState(parseUrlSearch(readSearch()));
-  });
+  const [state, setState] = useState<AppUrlState>(EMPTY_URL_STATE);
 
   useEffect(() => {
     setState(readValidated());

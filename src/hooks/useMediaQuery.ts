@@ -2,10 +2,9 @@
 
 import { useEffect, useState } from "react";
 
+/** SSR-safe: first render is always `false` so static HTML matches hydration. */
 export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(() =>
-    typeof window !== "undefined" ? window.matchMedia(query).matches : false,
-  );
+  const [matches, setMatches] = useState(false);
 
   useEffect(() => {
     const mql = window.matchMedia(query);

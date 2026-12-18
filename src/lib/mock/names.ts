@@ -76,6 +76,7 @@ export const MOCK_LAST = [
 ] as const;
 
 export function mockFullName(index: number): string {
+  if (index === 0) return "José Müller";
   const first = MOCK_FIRST[index % MOCK_FIRST.length];
   const last = MOCK_LAST[(index * 7) % MOCK_LAST.length];
   return `${first} ${last}`;

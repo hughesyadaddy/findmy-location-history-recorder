@@ -27,7 +27,6 @@ import {
   buildStopPlaceKey,
   resolveStopPlaces,
   type ResolvedStopPlace,
-  type StopPlaceInput,
 } from "@/lib/api/places";
 import { formatStopPlaceDisplay } from "@/lib/history/stopPlaceDisplay";
 import type { Stop } from "@/lib/track/segment";
@@ -149,6 +148,14 @@ export function HistoryPanel({
         leaveTst: s.leaveTst,
       })),
     [stopItems],
+  );
+
+  const correctionStop = useMemo(
+    () =>
+      correctionStopId
+        ? stopItems.find((s) => s.id === correctionStopId)
+        : undefined,
+    [correctionStopId, stopItems],
   );
 
   const mergeStopPlaces = useCallback(
@@ -401,14 +408,9 @@ export function HistoryPanel({
             selected={
               selection?.id === item.id && selection.kind === item.kind
             }
-            personUser={person.username}
-            stopInputs={stopInputs}
-            correctionOpen={item.kind === "stop" && correctionStopId === item.id}
             onOpenCorrection={() =>
               item.kind === "stop" && setCorrectionStopId(item.id)
             }
-            onCloseCorrection={() => setCorrectionStopId(null)}
-            onStopPlacesPatch={mergeStopPlaces}
             registerRef={(el) => {
               const mapKey = selectionKey({
                 kind: item.kind,
@@ -433,6 +435,16 @@ export function HistoryPanel({
           />
         ))}
       </ol>
+      {correctionStop ? (
+        <PlaceCorrectionPopover
+          user={person.username}
+          stop={correctionStop}
+          place={stopPlaces[buildStopPlaceKey(correctionStop)]}
+          allStops={stopInputs}
+          onUpdated={mergeStopPlaces}
+          onClose={() => setCorrectionStopId(null)}
+        />
+      ) : null}
     </div>
   );
 }
@@ -490,12 +502,7 @@ function TimelineRow({
   selected,
   onPress,
   registerRef,
-  personUser = "",
-  stopInputs = [],
-  correctionOpen = false,
   onOpenCorrection = () => {},
-  onCloseCorrection = () => {},
-  onStopPlacesPatch = () => {},
 }: {
   item: TimelineItem;
   place?: ResolvedStopPlace;
@@ -503,12 +510,7 @@ function TimelineRow({
   selected: boolean;
   onPress: () => void;
   registerRef: (el: HTMLElement | null) => void;
-  personUser?: string;
-  stopInputs?: StopPlaceInput[];
-  correctionOpen?: boolean;
   onOpenCorrection?: () => void;
-  onCloseCorrection?: () => void;
-  onStopPlacesPatch?: (patch: Record<string, ResolvedStopPlace>) => void;
 }) {
   const rowKey = `${item.kind}:${item.id}`;
 
@@ -556,16 +558,6 @@ function TimelineRow({
               Fix
             </button>
           </div>
-          {correctionOpen ? (
-            <PlaceCorrectionPopover
-              user={personUser}
-              stop={item}
-              place={place}
-              allStops={stopInputs}
-              onUpdated={onStopPlacesPatch}
-              onClose={onCloseCorrection}
-            />
-          ) : null}
         </div>
       </li>
     );

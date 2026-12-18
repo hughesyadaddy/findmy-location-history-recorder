@@ -120,6 +120,13 @@ await waitForMap(page);
 await page.waitForSelector('[data-history-ready="true"]', { timeout: 60_000 });
 
 assert.equal(page.url(), savedUrl, "reload restores full URL");
+await page.waitForFunction(
+  (expected) =>
+    document.querySelector("[data-url-person]")?.getAttribute("data-url-person") ===
+    expected,
+  personKey,
+  { timeout: 60_000 },
+);
 assert.equal(
   await page.getAttribute("[data-url-person]", "data-url-person"),
   personKey,

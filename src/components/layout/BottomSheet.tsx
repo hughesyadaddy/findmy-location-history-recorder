@@ -60,23 +60,27 @@ export const BottomSheet = forwardRef<BottomSheetHandle, Props>(
     const snapRef = useRef(snap);
     const dragRef = useRef<{ startY: number; startHeight: number } | null>(null);
     const draggedRef = useRef(false);
+    const onHeightChangeRef = useRef(onHeightChange);
+    onHeightChangeRef.current = onHeightChange;
 
     snapRef.current = snap;
     heightRef.current = heightPx;
 
-    const applySnap = useCallback(
-      (next: SheetSnap, persist = true) => {
-        viewportH.current = window.innerHeight;
-        safeBottom.current = readSafeAreaBottom();
-        const h = snapToHeightPx(next, viewportH.current, safeBottom.current);
-        setSnapState(next);
-        setHeightPx(h);
-        heightRef.current = h;
-        if (persist) storeSnap(next);
-        onHeightChange?.(h, next);
-      },
-      [onHeightChange],
-    );
+    const notifyHeight = useCallback((h: number, s: SheetSnap) => {
+      onHeightChangeRef.current?.(h, s);
+    }, []);
+
+    const applySnap = useCallback((next: SheetSnap, persist = true) => {
+      viewportH.current = window.innerHeight;
+      safeBottom.current = readSafeAreaBottom();
+      const h = snapToHeightPx(next, viewportH.current, safeBottom.current);
+      setSnapState(next);
+      setHeightPx(h);
+      heightRef.current = h;
+      snapRef.current = next;
+      if (persist) storeSnap(next);
+      notifyHeight(h, next);
+    }, [notifyHeight]);
 
     useImperativeHandle(
       ref,
@@ -92,8 +96,15 @@ export const BottomSheet = forwardRef<BottomSheetHandle, Props>(
     useEffect(() => {
       viewportH.current = window.innerHeight;
       safeBottom.current = readSafeAreaBottom();
-      applySnap(readStoredSnap() ?? "half", false);
-    }, [applySnap]);
+      const stored = readStoredSnap() ?? "half";
+      const h = snapToHeightPx(stored, viewportH.current, safeBottom.current);
+      setSnapState(stored);
+      setHeightPx(h);
+      heightRef.current = h;
+      snapRef.current = stored;
+      notifyHeight(h, stored);
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only session restore
+    }, []);
 
     useEffect(() => {
       const onResize = () => {
@@ -106,11 +117,11 @@ export const BottomSheet = forwardRef<BottomSheetHandle, Props>(
         );
         setHeightPx(h);
         heightRef.current = h;
-        onHeightChange?.(h, snapRef.current);
+        notifyHeight(h, snapRef.current);
       };
       window.addEventListener("resize", onResize);
       return () => window.removeEventListener("resize", onResize);
-    }, [onHeightChange]);
+    }, [notifyHeight]);
 
     const bindDrag = () => ({
       onPointerDown: (e: React.PointerEvent) => {
@@ -134,7 +145,7 @@ export const BottomSheet = forwardRef<BottomSheetHandle, Props>(
         );
         heightRef.current = next;
         setHeightPx(next);
-        onHeightChange?.(next, snapRef.current);
+        notifyHeight(next, snapRef.current);
       },
       onPointerUp: () => {
         if (!dragRef.current) return;

@@ -20,10 +20,7 @@ import { useUrlState } from "@/hooks/useUrlState";
 import { resolveRecorderClient } from "@/lib/api/client";
 import type { RecorderLocation } from "@/lib/api/types";
 import { deviceKey, displayName } from "@/lib/api/types";
-import {
-  snapToHeightPx,
-  type SheetSnap,
-} from "@/lib/layout/bottomSheetSnap";
+import type { SheetSnap } from "@/lib/layout/bottomSheetSnap";
 import {
   DEVICE_NAME,
   isMockEnabled,
@@ -59,12 +56,16 @@ export function TrackerApp() {
   const mapHandle = useRef<TrackerMapHandle | null>(null);
   const bottomSheetRef = useRef<BottomSheetHandle | null>(null);
   const flownToKeyRef = useRef<string | null>(null);
-  const [mobileSheetHeightPx, setMobileSheetHeightPx] = useState(() =>
-    typeof window !== "undefined"
-      ? snapToHeightPx("half", window.innerHeight, 0)
-      : 400,
-  );
+  const [mobileSheetHeightPx, setMobileSheetHeightPx] = useState(400);
   const [mobileSheetSnap, setMobileSheetSnap] = useState<SheetSnap>("half");
+
+  const handleMobileSheetHeightChange = useCallback(
+    (px: number, snap: SheetSnap) => {
+      setMobileSheetHeightPx(px);
+      setMobileSheetSnap(snap);
+    },
+    [],
+  );
 
   const personDirectory = useMemo(
     () =>
@@ -115,7 +116,8 @@ export function TrackerApp() {
   }, [refresh]);
 
   useEffect(() => {
-    const live = createLiveUpdates(mock, (locs) => {
+    const enabled = isMockEnabled();
+    const live = createLiveUpdates(enabled, (locs) => {
       setPeople((prev) => {
         const map = new Map(
           prev.map((p) => [deviceKey(p.username, p.device), p]),
@@ -129,7 +131,7 @@ export function TrackerApp() {
     }, refresh, POLL_INTERVAL_MS);
     live.start();
     return () => live.stop();
-  }, [mock, refresh]);
+  }, [refresh]);
 
   const selected = useMemo(
     () =>
@@ -361,10 +363,7 @@ export function TrackerApp() {
             minimizedPeek={mobileSheetPeek}
             mock={mock}
             onFitAll={() => mapHandle.current?.fitAll(people)}
-            onHeightChange={(px, snap) => {
-              setMobileSheetHeightPx(px);
-              setMobileSheetSnap(snap);
-            }}
+            onHeightChange={handleMobileSheetHeightChange}
           >
             {historyPanel ? (
               <HistoryPanelErrorBoundary onBack={closeHistory}>

@@ -13,6 +13,10 @@
     "test:mobile": "node scripts/mobile-viewport.test.mjs",
     "test:url-state": "node scripts/url-state.test.mjs",
     "test:place-correction": "node scripts/place-correction.test.mjs",
+    "test:sheet-drag": "node scripts/sheet-drag.test.mjs",
+    "test:accent-search": "node scripts/accent-search.test.mjs",
+    "test:console-clean": "node scripts/console-clean.test.mjs",
+    "test:e2e": "pnpm test:mobile && pnpm test:url-state && pnpm test:place-correction && pnpm test:sheet-drag && pnpm test:accent-search && pnpm test:console-clean",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
