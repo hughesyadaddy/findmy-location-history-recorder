@@ -1,6 +1,6 @@
 {
-  "name": "Find My Tracker",
-  "short_name": "Find My",
+  "name": "Kilroy the Creeper — Find My Location History",
+  "short_name": "Kilroy",
   "description": "Live map and history for shared Find My locations",
   "start_url": "/",
   "display": "standalone",

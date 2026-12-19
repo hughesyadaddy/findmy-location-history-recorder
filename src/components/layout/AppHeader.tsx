@@ -163,7 +163,7 @@ export const AppHeader = forwardRef<HTMLElement, AppHeaderSearchProps>(
           <button
             type="button"
             className="shrink-0 rounded-full border-0 bg-transparent p-0"
-            aria-label="Find My Tracker overview"
+            aria-label="Kilroy the Creeper — All people"
             onClick={() => onGoOverview?.()}
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}

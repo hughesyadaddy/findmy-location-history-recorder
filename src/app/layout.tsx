@@ -28,8 +28,10 @@ const themeBootScript = `
 }catch(e){}})();
 `;
 
+const BRAND_TITLE = "Kilroy the Creeper — Find My Location History";
+
 export const metadata: Metadata = {
-  title: "Find My Tracker",
+  title: BRAND_TITLE,
   description:
     "Sea Trials C2 nautical live map and location history for shared Find My contacts",
   manifest: `${basePath}/manifest.webmanifest`,
@@ -43,7 +45,7 @@ export const metadata: Metadata = {
   },
   appleWebApp: {
     capable: true,
-    title: "Find My Tracker",
+    title: "Kilroy",
     statusBarStyle: "black-translucent",
   },
 };
