@@ -1,6 +1,7 @@
+import { toRecorderUtcParam } from "@/lib/api/recorder";
 import type { DateRangePreset, DateRangeWindow } from "@/types/contracts";
 
-/** OwnTracks Recorder `from` / `to` query values in local wall time. */
+/** OwnTracks Recorder `from` / `to` query values (UTC wall time, no suffix). */
 export interface RecorderDateTimeParams {
   from: string;
   to: string;
@@ -162,8 +163,8 @@ export function resolveDateRange(
         fromTst,
         toTst: nowTst,
         recorder: {
-          from: formatRecorderLocal(from),
-          to: formatRecorderLocal(now),
+          from: toRecorderUtcParam(from),
+          to: toRecorderUtcParam(now),
         },
       };
     }
@@ -175,8 +176,8 @@ export function resolveDateRange(
         fromTst,
         toTst: nowTst,
         recorder: {
-          from: formatRecorderLocal(from),
-          to: formatRecorderLocal(now),
+          from: toRecorderUtcParam(from),
+          to: toRecorderUtcParam(now),
         },
       };
     }
@@ -188,8 +189,8 @@ export function resolveDateRange(
         fromTst,
         toTst: nowTst,
         recorder: {
-          from: formatRecorderLocal(from),
-          to: formatRecorderLocal(now),
+          from: toRecorderUtcParam(from),
+          to: toRecorderUtcParam(now),
         },
       };
     }
@@ -206,8 +207,8 @@ export function resolveDateRange(
         fromTst: Math.floor(from.getTime() / 1000),
         toTst: Math.floor(to.getTime() / 1000),
         recorder: {
-          from: formatRecorderLocal(from),
-          to: formatRecorderLocal(to),
+          from: toRecorderUtcParam(from),
+          to: toRecorderUtcParam(to),
         },
       };
     }

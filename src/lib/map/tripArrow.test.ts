@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  TRIP_ARROW_ICON_SIZE_STOPS,
   TRIP_ARROW_MAX_ICON_SIZE,
   TRIP_ARROW_SPRITE_SIZE,
   tripArrowChevronGeometry,
@@ -16,9 +17,10 @@ describe("tripsArrowsLayerLayout", () => {
   });
 
   it("uses compact inline chevrons with comfortable spacing", () => {
-    const iconSize = tripsArrowsLayerLayout["icon-size"];
-    expect(iconSize).toBeLessThanOrEqual(TRIP_ARROW_MAX_ICON_SIZE);
-    expect(iconSize * TRIP_ARROW_SPRITE_SIZE).toBeLessThanOrEqual(12);
+    for (const iconSize of TRIP_ARROW_ICON_SIZE_STOPS) {
+      expect(iconSize).toBeLessThanOrEqual(TRIP_ARROW_MAX_ICON_SIZE);
+      expect(iconSize * TRIP_ARROW_SPRITE_SIZE).toBeLessThanOrEqual(12);
+    }
     expect(tripsArrowsLayerLayout["symbol-spacing"]).toBeGreaterThanOrEqual(95);
   });
 });

@@ -7,6 +7,17 @@ import type {
   TripSegment,
 } from "@/types/contracts";
 import { C2_SKY } from "@/lib/map/constants";
+import {
+  dwellHeatWeight,
+  formatGapPillLabel,
+  formatStopPillLabel,
+  stopLabelPriority,
+  tripRecencyStyle,
+} from "@/lib/map/labels";
+import {
+  coordinatesNearlyCollinear,
+  smoothLineCoordinates,
+} from "@/lib/map/smooth";
 
 export { C2_SKY as TRIP_LINE_COLOR };
 
@@ -50,11 +61,12 @@ export function heatWeightFromHotspot(
   maxVisits: number,
 ): number {
   const visitT = Math.min(1, hotspot.visitCount / Math.max(1, maxVisits));
-  const dwellT = Math.min(
-    1,
-    Math.log10(hotspot.totalDwellS / 3600 + 1) / 2,
-  );
-  return 0.18 + visitT * 0.62 + dwellT * 0.2;
+  const dwellT = dwellHeatWeight(hotspot.totalDwellS);
+  return 0.14 + visitT * 0.38 + dwellT * 0.48;
+}
+
+export function dwellHeatWeightFromSeconds(dwellS: number): number {
+  return dwellHeatWeight(dwellS);
 }
 
 export function buildHotspotsGeoJson(
@@ -82,6 +94,7 @@ export function buildHotspotsGeoJson(
 
 export type BuildStopsOptions = {
   selectedId: string | null;
+  hoveredId?: string | null;
   placeNames?: Record<string, string>;
 };
 
@@ -89,20 +102,27 @@ export function buildStopsGeoJson(
   stops: StopSegment[],
   options: BuildStopsOptions,
 ): GeoJSON.FeatureCollection<GeoJSON.Point> {
-  const { selectedId, placeNames = {} } = options;
+  const { selectedId, hoveredId = null, placeNames = {} } = options;
   const features: GeoJSON.Feature<GeoJSON.Point>[] = stops.map((stop, orderIndex) => {
     const dwellS = dwellSeconds(stop);
     const placeName =
       placeNames[stop.id] ?? stop.placeLabel ?? "";
+    const selected = stop.id === selectedId;
+    const hovered = stop.id === hoveredId;
+    const pillLabel = formatStopPillLabel(placeName, dwellS);
     return {
       type: "Feature",
       properties: {
         id: stop.id,
         dwellS,
+        dwellHeat: dwellHeatWeight(dwellS),
         visitDays: 1,
         bubbleRadius: stopBubbleRadiusFromDwell(dwellS),
-        selected: stop.id === selectedId,
+        selected,
+        hovered,
         placeName,
+        pillLabel,
+        labelPriority: stopLabelPriority(dwellS, selected, hovered),
         orderIndex,
       },
       geometry: {
@@ -211,6 +231,12 @@ function anchorTripToStops(
   return coords;
 }
 
+function tripCorridorKey(a: [number, number], b: [number, number]): string {
+  const p1 = `${a[0].toFixed(5)},${a[1].toFixed(5)}`;
+  const p2 = `${b[0].toFixed(5)},${b[1].toFixed(5)}`;
+  return p1 < p2 ? `${p1}|${p2}` : `${p2}|${p1}`;
+}
+
 export function buildTripsGeoJson(
   trips: TripSegment[],
   locations: RecorderLocation[],
@@ -219,16 +245,47 @@ export function buildTripsGeoJson(
   gaps: GapSegment[] = [],
 ): GeoJSON.FeatureCollection<GeoJSON.LineString> {
   const sortedStops = [...stops].sort((a, b) => a.arriveTst - b.arriveTst);
+  const tripCount = trips.length;
+  const ranked = [...trips].sort((a, b) => b.endTst - a.endTst);
+  const recencyRankById = new Map(
+    ranked.map((t, i) => [t.id, i] as const),
+  );
   const features: GeoJSON.Feature<GeoJSON.LineString>[] = [];
+  const corridorFan = new Map<string, number>();
   for (const trip of trips) {
     const raw = tripCoordinates(trip, locations);
-    const coordinates = anchorTripToStops(raw, trip, sortedStops, gaps);
-    if (coordinates.length < 2) continue;
+    const anchored = anchorTripToStops(raw, trip, sortedStops, gaps);
+    if (anchored.length < 2) continue;
+    const start = anchored[0]!;
+    const end = anchored[anchored.length - 1]!;
+    const sparseArc =
+      anchored.length === 2 || coordinatesNearlyCollinear(anchored);
+    const fanIndex = sparseArc
+      ? (() => {
+          const key = tripCorridorKey(start, end);
+          const index = corridorFan.get(key) ?? 0;
+          corridorFan.set(key, index + 1);
+          return index;
+        })()
+      : 0;
+    const coordinates = smoothLineCoordinates(anchored, 8, {
+      fanIndex: sparseArc ? fanIndex : 0,
+    });
+    const selected = trip.id === selectedId;
+    const recencyRank = recencyRankById.get(trip.id) ?? 0;
+    const { lineOpacity, lineWidth } = tripRecencyStyle(
+      recencyRank,
+      tripCount,
+      selected,
+    );
     features.push({
       type: "Feature",
       properties: {
         id: trip.id,
-        selected: trip.id === selectedId,
+        selected,
+        recencyRank,
+        lineOpacity,
+        lineWidth,
         distanceM: trip.distanceM,
         durationS: Math.max(0, trip.endTst - trip.startTst),
         lineColor: C2_SKY,
@@ -279,6 +336,13 @@ export function buildGapsGeoJson(
   const features: GeoJSON.Feature<GeoJSON.LineString>[] = [];
   for (const gap of gaps) {
     if (gap.movedM <= GAP_DRAW_MIN_M) continue;
+    const coordinates = smoothLineCoordinates(
+      [
+        [gap.fromLon, gap.fromLat],
+        [gap.toLon, gap.toLat],
+      ],
+      8,
+    );
     features.push({
       type: "Feature",
       properties: {
@@ -286,14 +350,12 @@ export function buildGapsGeoJson(
         selected: gap.id === selectedId,
         movedM: gap.movedM,
         durationS: gap.durationS,
+        gapLabel: formatGapPillLabel(gap.durationS),
         lineColor: gapLineColor,
       },
       geometry: {
         type: "LineString",
-        coordinates: [
-          [gap.fromLon, gap.fromLat],
-          [gap.toLon, gap.toLat],
-        ],
+        coordinates,
       },
     });
   }

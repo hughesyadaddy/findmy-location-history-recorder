@@ -277,6 +277,11 @@ export interface TrackerMapProps {
   onMobileHistoryFeatureTap?: () => void;
   onMobileLiveMarkerTap?: () => void;
   onMobileMapUserGesture?: () => void;
+  /** Resolved place names keyed by stop id (history map pills). */
+  stopPlaceNames?: Record<string, string>;
+  /** Face payload (PNG/JPEG data URL) for history stop avatars. */
+  historyFace?: string | null;
+  historyDisplayName?: string;
 }
 
 export interface TrackerMapHandle {
