@@ -1,0 +1,61 @@
+# Find My Tracker — full stack (Mosquitto + OwnTracks Recorder + static web UI)
+#
+# Quick start:
+#   cp .env.example .env    # edit MQTT_PASSWORD (and MQTT_USER if you like)
+#   cp Caddyfile.example Caddyfile
+#   docker compose up -d --build
+#   open http://localhost:8080/?mock=1   # preview UI without MQTT data
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MQTT_USER: ${MQTT_USER:-findmy}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:?Set MQTT_PASSWORD in .env}
+    volumes:
+      - ./docker/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./docker/mosquitto/entrypoint.sh:/entrypoint.sh:ro
+      - ./data/mosquitto:/mosquitto/data
+    ports:
+      - "${MQTT_PORT:-1883}:1883"
+    entrypoint: ["/bin/sh", "/entrypoint.sh"]
+
+  recorder:
+    image: owntracks/recorder:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      OTR_HOST: ${MQTT_HOST:-mosquitto}
+      # Recorder's OTR_PORT is the MQTT broker port (not the HTTP port in .env OTR_PORT).
+      OTR_PORT: ${MQTT_PORT:-1883}
+      OTR_USER: ${MQTT_USER:-findmy}
+      OTR_PASS: ${MQTT_PASSWORD:?Set MQTT_PASSWORD in .env}
+      OTR_HTTPHOST: "[::]"
+      OTR_HTTPPORT: ${OTR_PORT:-8083}
+      OTR_STORAGEDIR: /store
+    volumes:
+      - ${OTR_STORAGE_DIR:-./data/recorder}:/store
+      - ./docker/recorder/recorder.conf:/config/recorder.conf:ro
+    depends_on:
+      - mosquitto
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_BASE_PATH: ${NEXT_PUBLIC_BASE_PATH:-}
+        NEXT_PUBLIC_USE_MOCK: ${NEXT_PUBLIC_USE_MOCK:-0}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      CADDY_PORT: ${CADDY_PORT:-8080}
+      OTR_PORT: ${OTR_PORT:-8083}
+    ports:
+      - "${CADDY_PORT:-8080}:${CADDY_PORT:-8080}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - recorder

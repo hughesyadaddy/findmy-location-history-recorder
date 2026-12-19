@@ -8,8 +8,7 @@ vgv_next:
 
 **Date:** 2026-12-18  
 **Repo:** `hughesyadaddy/find-my-tracker`  
-**Deploy target:** Local NAS static export behind **Authelia 4.39** + **Tailscale** at  
-`https://lokey-nas.tail8eb384.ts.net:3010`
+**Deploy target:** Local NAS static export behind **Authelia** (or similar) on a **private LAN / VPN** — e.g. `https://nas.home.example:3010` (never expose raw to the public internet).
 
 ## Goal
 
