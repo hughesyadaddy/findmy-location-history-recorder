@@ -444,8 +444,10 @@ export function TrackerMap({
       const style = resolveBasemapStyle(resolvedTheme);
       map.setStyle(style, { diff: false });
       map.once("style.load", () => {
-        pushHistoryToMap();
-        installDebugHook(map);
+        map.once("idle", () => {
+          pushHistoryToMap();
+          installDebugHook(map);
+        });
       });
     }, [resolvedTheme, mapReady, pushHistoryToMap, installDebugHook]);
 

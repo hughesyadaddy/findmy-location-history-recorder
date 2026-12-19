@@ -3,7 +3,8 @@ import path from "node:path";
 import { chromium } from "playwright";
 import { outDir, serveStatic, waitForMap } from "./test-helpers.mjs";
 
-const artifactDir = "/opt/cursor/artifacts";
+const artifactDir =
+  "/cursor/stores/bc-80c14401-17a8-53ab-b8b6-b4d20a265229/artifacts";
 await mkdir(artifactDir, { recursive: true });
 
 const server = await serveStatic(outDir, 4195);
@@ -89,6 +90,19 @@ for (const shot of shots) {
     await page.reload({ waitUntil: "load" });
     await waitForMap(page);
     await page.waitForTimeout(1500);
+  }
+  await page.waitForFunction(
+    () => {
+      const map = window.__fmtMapInstance;
+      return Boolean(map?.loaded() && map.areTilesLoaded());
+    },
+    { timeout: 90_000 },
+  );
+  const watermark = await page.evaluate(() =>
+    /API KEY REQUIRED/i.test(document.body.innerText ?? ""),
+  );
+  if (watermark) {
+    throw new Error(`${shot.file}: basemap API KEY REQUIRED watermark visible`);
   }
   await page.screenshot({
     path: path.join(artifactDir, shot.file),

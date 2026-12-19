@@ -4,7 +4,18 @@ import { outDir, serveStatic, waitForMap } from "./test-helpers.mjs";
 
 const server = await serveStatic(outDir, 4194);
 
-async function assertMapTiles(page, cartoTileUrls) {
+async function assertNoApiKeyWatermark(page) {
+  const bad = await page.evaluate(() => {
+    const canvas = document.querySelector("#fmt-map-container canvas");
+    if (!canvas) return "missing canvas";
+    const text = document.body.innerText ?? "";
+    if (/API KEY REQUIRED/i.test(text)) return "body text watermark";
+    return null;
+  });
+  assert.equal(bad, null, `must not show basemap API key watermark (${bad})`);
+}
+
+async function assertMapTiles(page, basemapTileUrls) {
   await page.waitForFunction(
     () => {
       const map = window.__fmtMapInstance;
@@ -36,14 +47,10 @@ async function assertMapTiles(page, cartoTileUrls) {
       hasCanvas: Boolean(canvas && canvas.width > 0),
     };
   });
-  assert.ok(
-    stats.sources.some((s) => s.includes("carto")),
-    `expected CARTO source, got ${stats.sources.join(",")}`,
-  );
   assert.ok(stats.hasCanvas, "map canvas rendered");
   assert.ok(
-    cartoTileUrls.length >= 4,
-    `expected CARTO tile responses (got ${cartoTileUrls.length})`,
+    basemapTileUrls.length >= 4,
+    `expected OpenFreeMap tile responses (got ${basemapTileUrls.length})`,
   );
   const colorStats = await page.evaluate(() => {
     const canvas = document.querySelector("#fmt-map-container canvas");
@@ -63,10 +70,10 @@ async function assertMapTiles(page, cartoTileUrls) {
   const minColors = colorStats.uniqueColors >= 50 ? 50 : 12;
   assert.ok(
     colorStats.uniqueColors >= minColors,
-    `map canvas color diversity (got ${colorStats.uniqueColors}, tiles ${cartoTileUrls.length})`,
+    `map canvas color diversity (got ${colorStats.uniqueColors}, tiles ${basemapTileUrls.length})`,
   );
   assert.ok(
-    colorStats.uniqueColors >= 50 || cartoTileUrls.length >= 8,
+    colorStats.uniqueColors >= 50 || basemapTileUrls.length >= 8,
     "real street tiles must load (colors or tile count)",
   );
 }
@@ -142,15 +149,15 @@ for (const { name, viewport } of [
       : {}),
   });
   const page = await context.newPage();
-  const cartoTileUrls = [];
+  const basemapTileUrls = [];
   page.on("response", (res) => {
     const url = res.url();
     if (
-      url.includes("basemaps.cartocdn.com") &&
-      url.includes(".png") &&
+      url.includes("openfreemap.org") &&
+      (url.includes(".pbf") || url.includes("tiles")) &&
       res.status() === 200
     ) {
-      cartoTileUrls.push(url);
+      basemapTileUrls.push(url);
     }
   });
 
@@ -167,7 +174,8 @@ for (const { name, viewport } of [
   await waitForMap(page);
   await page.waitForTimeout(3500);
 
-  await assertMapTiles(page, cartoTileUrls);
+  await assertMapTiles(page, basemapTileUrls);
+  await assertNoApiKeyWatermark(page);
   await assertNoDuplicates(page);
   await assertNoClipping(page);
 

@@ -1,7 +1,7 @@
 import * as maplibregl from "maplibre-gl";
 import { apiUrl } from "@/lib/config";
 import {
-  buildCartoDarkStyle,
+  OPENFREEMAP_FIORD_STYLE,
   resolveBasemapStyle,
   type ResolvedMapTheme,
 } from "@/lib/map/style";
@@ -57,7 +57,7 @@ export function createMap(
       if (/source|sprite|glyph/i.test(msg)) return;
       settled = true;
       try {
-        map.setStyle(buildCartoDarkStyle());
+        map.setStyle(OPENFREEMAP_FIORD_STYLE);
         map.once("load", () => {
           container.dataset.mapReady = "true";
           resolve(map);
