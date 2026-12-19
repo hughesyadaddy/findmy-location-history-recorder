@@ -134,14 +134,95 @@ function tripCoordinates(
   return [];
 }
 
+function coordPairEqual(a: [number, number], b: [number, number]): boolean {
+  return a[0] === b[0] && a[1] === b[1];
+}
+
+/** True when a gap lies entirely in [fromTst, toTst] — do not bridge with solid trip lines. */
+function gapFallsBetween(
+  gaps: GapSegment[],
+  fromTst: number,
+  toTst: number,
+): boolean {
+  return gaps.some(
+    (g) => g.startTst >= fromTst && g.endTst <= toTst,
+  );
+}
+
+function precedingStopForTrip(
+  sortedStops: StopSegment[],
+  tripStartTst: number,
+): StopSegment | undefined {
+  let best: StopSegment | undefined;
+  for (const stop of sortedStops) {
+    if (stop.leaveTst <= tripStartTst) {
+      if (!best || stop.leaveTst > best.leaveTst) best = stop;
+    }
+  }
+  return best;
+}
+
+function followingStopForTrip(
+  sortedStops: StopSegment[],
+  tripEndTst: number,
+): StopSegment | undefined {
+  let best: StopSegment | undefined;
+  for (const stop of sortedStops) {
+    if (stop.arriveTst >= tripEndTst) {
+      if (!best || stop.arriveTst < best.arriveTst) best = stop;
+    }
+  }
+  return best;
+}
+
+function anchorTripToStops(
+  coordinates: [number, number][],
+  trip: TripSegment,
+  sortedStops: StopSegment[],
+  gaps: GapSegment[],
+): [number, number][] {
+  if (coordinates.length < 2) return coordinates;
+
+  let coords = coordinates;
+
+  const departure = precedingStopForTrip(sortedStops, trip.startTst);
+  if (
+    departure &&
+    !gapFallsBetween(gaps, departure.leaveTst, trip.startTst)
+  ) {
+    const anchor: [number, number] = [departure.lon, departure.lat];
+    if (!coordPairEqual(coords[0]!, anchor)) {
+      coords = [anchor, ...coords];
+    }
+  }
+
+  const arrival = followingStopForTrip(sortedStops, trip.endTst);
+  if (
+    arrival &&
+    !gapFallsBetween(gaps, trip.endTst, arrival.arriveTst)
+  ) {
+    const anchor: [number, number] = [arrival.lon, arrival.lat];
+    const last = coords[coords.length - 1]!;
+    if (!coordPairEqual(last, anchor)) {
+      coords = [...coords, anchor];
+    }
+  }
+
+  return coords;
+}
+
 export function buildTripsGeoJson(
   trips: TripSegment[],
   locations: RecorderLocation[],
   selectedId: string | null,
+  stops: StopSegment[] = [],
+  gaps: GapSegment[] = [],
 ): GeoJSON.FeatureCollection<GeoJSON.LineString> {
+  const sortedStops = [...stops].sort((a, b) => a.arriveTst - b.arriveTst);
   const features: GeoJSON.Feature<GeoJSON.LineString>[] = [];
   for (const trip of trips) {
-    const coordinates = tripCoordinates(trip, locations);
+    const raw = tripCoordinates(trip, locations);
+    const coordinates = anchorTripToStops(raw, trip, sortedStops, gaps);
     if (coordinates.length < 2) continue;
     features.push({
       type: "Feature",

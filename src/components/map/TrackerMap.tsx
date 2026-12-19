@@ -416,6 +416,8 @@ export function TrackerMap({
         analysis.trips,
         historyLocations,
         selectedTimelineId,
+        analysis.stops,
+        analysis.gaps,
       );
       const gaps = buildGapsGeoJson(
         analysis.gaps,
