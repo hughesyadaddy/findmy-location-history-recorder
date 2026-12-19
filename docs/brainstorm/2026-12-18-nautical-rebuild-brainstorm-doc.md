@@ -6,13 +6,14 @@ vgv_next:
 
 # Nautical ground-up rebuild — brainstorm
 
+**Product:** **Kilroy the Creeper — Find My Location History** (short: **Kilroy the Creeper**)  
 **Date:** 2026-12-18  
-**Repo:** `hughesyadaddy/find-my-tracker`  
+**Repo:** `find-my-tracker` (GitHub slug TBD)  
 **Deploy target:** Local NAS static export behind **Authelia** (or similar) on a **private LAN / VPN** — e.g. `https://nas.home.example:3010` (never expose raw to the public internet).
 
 ## Goal
 
-Rebuild the Find My Tracker web app from a clean foundation: **Next.js 16**, **React 19**, **Tailwind CSS v4**, with a cohesive **Sea Trials C2 Nautical dark** design system. The app remains a **static export** served from NAS; auth is handled by Authelia at the edge, not inside the bundle.
+Rebuild **Kilroy the Creeper** from a clean foundation: **Next.js 16**, **React 19**, **Tailwind CSS v4**, with a cohesive **Sea Trials C2 Nautical dark** design system. The app remains a **static export** served from NAS; auth is handled by Authelia at the edge, not inside the bundle.
 
 ## Users & jobs
 
