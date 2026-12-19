@@ -8,11 +8,17 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
 } from "react";
+import {
+  HEADER_SEARCH_DROPDOWN_BASE_CLASS,
+  HEADER_SEARCH_DROPDOWN_MOBILE_ANCHOR_CLASS,
+} from "@/components/layout/appHeaderSearchDropdown";
 import { Avatar } from "@/components/ui/Avatar";
 import type { AppHeaderProps, ConnectionStatus, PersonSummary } from "@/types/contracts";
 import { filterPeople } from "@/lib/search/peopleSearch";
@@ -53,7 +59,11 @@ export const AppHeader = forwardRef<HTMLElement, AppHeaderSearchProps>(
   ) {
     const listId = useId();
     const inputRef = useRef<HTMLInputElement>(null);
+    const navRef = useRef<HTMLDivElement>(null);
+    const searchWrapRef = useRef<HTMLDivElement>(null);
     const [open, setOpen] = useState(false);
+    const [desktopDropdownPos, setDesktopDropdownPos] =
+      useState<Pick<CSSProperties, "top" | "left" | "width"> | null>(null);
 
     const matches = useMemo(
       () => filterPeople(people, searchQuery),
@@ -93,6 +103,46 @@ export const AppHeader = forwardRef<HTMLElement, AppHeaderSearchProps>(
       searchActiveIndex,
       showDropdown,
     ]);
+
+    useLayoutEffect(() => {
+      if (!showDropdown) {
+        setDesktopDropdownPos(null);
+        return;
+      }
+
+      const mq = window.matchMedia("(min-width: 640px)");
+
+      const update = () => {
+        if (!mq.matches) {
+          setDesktopDropdownPos(null);
+          return;
+        }
+        const nav = navRef.current;
+        const search = searchWrapRef.current;
+        if (!nav || !search) return;
+        const navBox = nav.getBoundingClientRect();
+        const searchBox = search.getBoundingClientRect();
+        const rootPx = parseFloat(getComputedStyle(document.documentElement).fontSize);
+        const gapPx = rootPx * 0.35;
+        setDesktopDropdownPos({
+          top: searchBox.bottom - navBox.top + gapPx,
+          left: searchBox.left - navBox.left,
+          width: searchBox.width,
+        });
+      };
+
+      update();
+      const nav = navRef.current;
+      const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+      if (nav && ro) ro.observe(nav);
+      window.addEventListener("resize", update);
+      mq.addEventListener("change", update);
+      return () => {
+        ro?.disconnect();
+        window.removeEventListener("resize", update);
+        mq.removeEventListener("change", update);
+      };
+    }, [showDropdown, matches.length, searchQuery]);
 
     const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
       if (e.key === "Escape") {
@@ -159,7 +209,10 @@ export const AppHeader = forwardRef<HTMLElement, AppHeaderSearchProps>(
         className="pointer-events-none fixed inset-x-0 top-0 z-[1000] flex justify-center px-3 pt-[max(0.75rem,env(safe-area-inset-top))]"
         data-testid="app-header"
       >
-        <div className="c2-glass-nav c2-mobile-chrome pointer-events-auto w-full max-w-3xl">
+        <div
+          ref={navRef}
+          className="c2-glass-nav c2-mobile-chrome relative pointer-events-auto w-full max-w-3xl"
+        >
           <button
             type="button"
             className="shrink-0 rounded-full border-0 bg-transparent p-0"
@@ -174,7 +227,7 @@ export const AppHeader = forwardRef<HTMLElement, AppHeaderSearchProps>(
             />
           </button>
 
-          <div className="relative min-w-0 flex-1">
+          <div ref={searchWrapRef} className="min-w-0 flex-1">
             <label className="sr-only" htmlFor={`${listId}-search`}>
               Search people
             </label>
@@ -200,47 +253,56 @@ export const AppHeader = forwardRef<HTMLElement, AppHeaderSearchProps>(
               onBlur={() => window.setTimeout(() => setOpen(false), 150)}
               onKeyDown={onKeyDown}
             />
-            {showDropdown ? (
-              <ul
-                id={`${listId}-listbox`}
-                role="listbox"
-                className="absolute left-0 right-0 top-[calc(100%+0.35rem)] z-20 max-h-[55dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--c2-border)] bg-[var(--c2-panel-strong)] p-1 shadow-xl backdrop-blur-xl sm:max-h-64"
-                style={{ overscrollBehavior: "contain" }}
-              >
-                {matches.map((p, i) => {
-                  const active = i === activeIndex;
-                  return (
-                    <li key={p.key}>
-                      <button
-                        type="button"
-                        id={`${listId}-opt-${i}`}
-                        role="option"
-                        aria-selected={active}
-                        className={clsx(
-                          "flex min-h-[44px] w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-sm transition-colors",
-                          active
-                            ? "bg-[color-mix(in_srgb,var(--c2-amber)_22%,transparent)] text-[var(--c2-paper)]"
-                            : "text-[var(--c2-lead)] hover:bg-[color-mix(in_srgb,var(--c2-harbor)_55%,transparent)]",
-                        )}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => pick(p.key)}
-                      >
-                        <Avatar
-                          name={p.displayName}
-                          face={p.face}
-                          size={32}
-                          lastTst={p.last?.tst}
-                        />
-                        <span className="min-w-0 flex-1 truncate font-medium">
-                          {p.displayName}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : null}
           </div>
+
+          {showDropdown ? (
+            <ul
+              id={`${listId}-listbox`}
+              role="listbox"
+              data-testid="header-search-listbox"
+              data-anchor="glass-nav"
+              className={clsx(
+                HEADER_SEARCH_DROPDOWN_BASE_CLASS,
+                HEADER_SEARCH_DROPDOWN_MOBILE_ANCHOR_CLASS,
+              )}
+              style={{
+                overscrollBehavior: "contain",
+                ...(desktopDropdownPos ?? {}),
+              }}
+            >
+              {matches.map((p, i) => {
+                const active = i === activeIndex;
+                return (
+                  <li key={p.key}>
+                    <button
+                      type="button"
+                      id={`${listId}-opt-${i}`}
+                      role="option"
+                      aria-selected={active}
+                      className={clsx(
+                        "flex min-h-[44px] w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-sm transition-colors",
+                        active
+                          ? "bg-[color-mix(in_srgb,var(--c2-amber)_22%,transparent)] text-[var(--c2-paper)]"
+                          : "text-[var(--c2-lead)] hover:bg-[color-mix(in_srgb,var(--c2-harbor)_55%,transparent)]",
+                      )}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => pick(p.key)}
+                    >
+                      <Avatar
+                        name={p.displayName}
+                        face={p.face}
+                        size={32}
+                        lastTst={p.last?.tst}
+                      />
+                      <span className="min-w-0 flex-1 truncate font-medium">
+                        {p.displayName}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
 
           <button
             type="button"
