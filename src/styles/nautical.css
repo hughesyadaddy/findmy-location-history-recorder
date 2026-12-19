@@ -260,6 +260,35 @@ html[data-theme="dark"] .fmt-category-pill-icon {
   color: var(--c2-sea-glass);
 }
 
+[data-theme-mode="light"] #fmt-map-container canvas.maplibregl-canvas {
+  filter: saturate(0.58) brightness(1.04) contrast(0.96);
+}
+
+.fmt-stop-avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--c2-sea-glass);
+  background: var(--c2-navy);
+  box-shadow: 0 2px 8px rgb(15 23 42 / 0.28);
+  pointer-events: none;
+}
+
+.fmt-stop-avatar img {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  object-fit: cover;
+}
+
+.fmt-stop-avatar span {
+  font: 700 9px system-ui;
+  color: var(--c2-sea-glass);
+}
+
 .maplibregl-popup.fmt-crumb-popup .maplibregl-popup-content {
   padding: 0.35rem 0.55rem;
   font-size: 11px;

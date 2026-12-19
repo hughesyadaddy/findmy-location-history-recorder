@@ -10,8 +10,10 @@ import type {
 import {
   buildHotspotsGeoJson,
   buildStopsGeoJson,
+  buildGapsGeoJson,
   buildTripsGeoJson,
   computeAnalysisBounds,
+  dwellHeatWeightFromSeconds,
   heatIntensityFromVisits,
   stopBubbleRadiusFromDwell,
   tripGeoJsonHasOnlyLineFeatures,
@@ -139,6 +141,8 @@ describe("buildStopsGeoJson", () => {
     expect(s2?.properties?.placeName).toBe("Office");
     expect(s1?.properties?.bubbleRadius).toBeGreaterThan(0);
     expect(s1?.properties?.dwellS).toBe(3600);
+    expect(s1?.properties?.pillLabel).toBe("Cafe · 1h");
+    expect(s1?.properties?.dwellHeat).toBe(dwellHeatWeightFromSeconds(3600));
   });
 });
 
@@ -151,7 +155,71 @@ describe("buildTripsGeoJson", () => {
     expect(line.geometry.coordinates.length).toBeGreaterThanOrEqual(2);
     expect(line.properties?.lineColor).toBe(C2_SKY);
     expect(line.properties?.selected).toBe(true);
-    expect(TRIP_LINE_COLOR).toBe("#5B9BFF");
+    expect(TRIP_LINE_COLOR).toBe("#38BDF8");
+    expect(fc.features[0]!.geometry.coordinates.length).toBeGreaterThan(
+      locations.length,
+    );
+    expect(fc.features[0]!.properties?.lineOpacity).toBe(0.95);
+  });
+
+  it("fades older trips when many overlap", () => {
+    const multi: TripSegment[] = [
+      {
+        kind: "trip",
+        id: "old",
+        startTst: 100,
+        endTst: 200,
+        distanceM: 100,
+        pointTsts: [100, 200],
+      },
+      {
+        kind: "trip",
+        id: "new",
+        startTst: 5000,
+        endTst: 5200,
+        distanceM: 200,
+        pointTsts: [5000, 5200],
+      },
+    ];
+    const locs: RecorderLocation[] = [
+      {
+        tst: 100,
+        lon: -122.33,
+        lat: 47.6,
+        username: "u",
+        device: "d",
+        topic: "t",
+      },
+      {
+        tst: 200,
+        lon: -122.329,
+        lat: 47.601,
+        username: "u",
+        device: "d",
+        topic: "t",
+      },
+      {
+        tst: 5000,
+        lon: -122.33,
+        lat: 47.61,
+        username: "u",
+        device: "d",
+        topic: "t",
+      },
+      {
+        tst: 5200,
+        lon: -122.328,
+        lat: 47.612,
+        username: "u",
+        device: "d",
+        topic: "t",
+      },
+    ];
+    const fc = buildTripsGeoJson(multi, locs, null, [], []);
+    const old = fc.features.find((f) => f.properties?.id === "old");
+    const newest = fc.features.find((f) => f.properties?.id === "new");
+    expect(newest?.properties?.lineOpacity).toBe(0.95);
+    expect(old?.properties?.lineOpacity).toBeLessThanOrEqual(0.38);
   });
 
   it("has no intermediate route marker features", () => {
@@ -291,6 +359,28 @@ describe("buildTripsGeoJson", () => {
     const coords = fc.features[0]!.geometry.coordinates;
     expect(coords[0]).toEqual([-122.329, 47.604]);
     expect(coords[0]).not.toEqual([-122.34, 47.6]);
+  });
+});
+
+describe("buildGapsGeoJson", () => {
+  it("includes Find My off pill label on gap lines", () => {
+    const gaps: GapSegment[] = [
+      {
+        kind: "gap",
+        id: "g1",
+        startTst: 1,
+        endTst: 2520,
+        durationS: 2520,
+        fromLat: 47.6,
+        fromLon: -122.34,
+        toLat: 47.605,
+        toLon: -122.33,
+        movedM: 1200,
+      },
+    ];
+    const fc = buildGapsGeoJson(gaps, null, "#64748B");
+    expect(fc.features[0]?.properties?.gapLabel).toBe("Find My off · 42m");
+    expect(fc.features[0]!.geometry.coordinates.length).toBeGreaterThan(2);
   });
 });
 

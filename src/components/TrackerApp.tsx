@@ -221,6 +221,14 @@ export function TrackerApp() {
     [people, selectedKey],
   );
 
+  const stopPlaceNames = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const [id, place] of Object.entries(stopPlaces)) {
+      if (place.name?.trim()) out[id] = place.name.trim();
+    }
+    return out;
+  }, [stopPlaces]);
+
   const filteredPeople = useMemo(
     () => filterPeople(people, searchQuery),
     [people, searchQuery],
@@ -765,6 +773,9 @@ export function TrackerApp() {
           onMobileMapUserGesture={
             isMobile ? minimizeSheetOnMapGesture : undefined
           }
+          stopPlaceNames={stopPlaceNames}
+          historyFace={selectedPerson?.face ?? null}
+          historyDisplayName={selectedPerson?.displayName}
         />
       </div>
 

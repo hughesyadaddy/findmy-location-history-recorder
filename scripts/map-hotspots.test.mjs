@@ -40,7 +40,7 @@ const debug = await page.evaluate(() => {
   };
 });
 assert.ok(debug, "map debug hook present in mock mode");
-assert.equal(debug.tripLineColor, "#5B9BFF", "sky travel line color");
+assert.equal(debug.tripLineColor, "#38BDF8", "sea-trials travel line color");
 assert.ok(debug.hasHotspotLayer, "hotspot heatmap layer present");
 assert.ok(debug.hasHeatmapLayer, "heatmap layer present");
 assert.ok(debug.hasTripLineLayer, "trip line layer present");

@@ -1,3 +1,4 @@
+import type { ExpressionSpecification } from "@maplibre/maplibre-gl-style-spec";
 import type { GeoJSON } from "geojson";
 import type { GeoJSONSource, Map as MapLibreMap } from "maplibre-gl";
 import { LAYER, SOURCE, TRIP_ARROW_IMAGE } from "@/lib/map/constants";
@@ -11,9 +12,29 @@ export type HistoryGeo = {
   breadcrumbs: GeoJSON.FeatureCollection;
 };
 
+function thermalHeatmapColor(): ExpressionSpecification {
+  return [
+    "interpolate",
+    ["linear"],
+    ["heatmap-density"],
+    0,
+    "rgba(0,0,0,0)",
+    0.12,
+    "rgba(251,191,36,0.12)",
+    0.35,
+    "rgba(251,146,60,0.28)",
+    0.58,
+    "rgba(249,115,22,0.42)",
+    0.78,
+    "rgba(244,63,94,0.55)",
+    1,
+    "rgba(225,29,72,0.68)",
+  ];
+}
+
 function ensureTripArrowImage(map: MapLibreMap): void {
   if (map.hasImage(TRIP_ARROW_IMAGE)) return;
-  const size = 24;
+  const size = 28;
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
@@ -22,10 +43,10 @@ function ensureTripArrowImage(map: MapLibreMap): void {
   ctx.clearRect(0, 0, size, size);
   ctx.fillStyle = "#ffffff";
   ctx.beginPath();
-  ctx.moveTo(size / 2, 4);
-  ctx.lineTo(size - 6, size - 8);
-  ctx.lineTo(size / 2, size - 12);
-  ctx.lineTo(6, size - 8);
+  ctx.moveTo(size / 2, 3);
+  ctx.lineTo(size - 5, size - 9);
+  ctx.lineTo(size / 2, size - 13);
+  ctx.lineTo(5, size - 9);
   ctx.closePath();
   ctx.fill();
   const imageData = ctx.getImageData(0, 0, size, size);
@@ -51,41 +72,60 @@ function addHistoryLayers(map: MapLibreMap, colors: MapThemeColors): void {
           ["linear"],
           ["zoom"],
           9,
-          0.45,
+          colors.thermalIntensity * 0.65,
           14,
-          0.9,
+          colors.thermalIntensity,
         ],
         "heatmap-radius": [
           "interpolate",
           ["linear"],
           ["zoom"],
           8,
+          10,
           12,
-          12,
-          28,
+          22,
           15,
-          42,
+          34,
         ],
-        "heatmap-opacity": 0.58,
-        "heatmap-color": [
+        "heatmap-opacity": 0.5,
+        "heatmap-color": thermalHeatmapColor(),
+      },
+    });
+  }
+
+  if (!map.getSource(SOURCE.stops)) {
+    map.addSource(SOURCE.stops, {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
+    map.addLayer({
+      id: LAYER.stopsDwellHeatmap,
+      type: "heatmap",
+      source: SOURCE.stops,
+      paint: {
+        "heatmap-weight": ["get", "dwellHeat"],
+        "heatmap-intensity": [
           "interpolate",
           ["linear"],
-          ["heatmap-density"],
-          0,
-          "rgba(0,0,0,0)",
-          0.15,
-          "rgba(43,212,200,0.08)",
-          0.35,
-          "rgba(43,212,200,0.35)",
-          0.55,
-          "rgba(91,155,255,0.45)",
-          0.72,
-          "rgba(255,185,56,0.55)",
-          0.9,
-          "rgba(255,120,80,0.72)",
-          1,
-          "rgba(255,94,58,0.82)",
+          ["zoom"],
+          10,
+          colors.thermalIntensity * 0.55,
+          15,
+          colors.thermalIntensity * 0.95,
         ],
+        "heatmap-radius": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          11,
+          14,
+          14,
+          26,
+          16,
+          36,
+        ],
+        "heatmap-opacity": 0.62,
+        "heatmap-color": thermalHeatmapColor(),
       },
     });
   }
@@ -94,34 +134,6 @@ function addHistoryLayers(map: MapLibreMap, colors: MapThemeColors): void {
     map.addSource(SOURCE.trips, {
       type: "geojson",
       data: { type: "FeatureCollection", features: [] },
-    });
-    map.addLayer({
-      id: LAYER.tripsLine,
-      type: "line",
-      source: SOURCE.trips,
-      paint: {
-        "line-color": colors.route,
-        "line-width": ["case", ["==", ["get", "selected"], true], 4.5, 3],
-        "line-opacity": 0.92,
-      },
-      layout: { "line-cap": "round", "line-join": "round" },
-    });
-    map.addLayer({
-      id: LAYER.tripsArrows,
-      type: "symbol",
-      source: SOURCE.trips,
-      layout: {
-        "symbol-placement": "line",
-        "symbol-spacing": 65,
-        "icon-image": TRIP_ARROW_IMAGE,
-        "icon-size": 0.32,
-        "icon-allow-overlap": true,
-        "icon-rotation-alignment": "map",
-      },
-      paint: {
-        "icon-color": colors.route,
-        "icon-opacity": 0.75,
-      },
     });
     map.addLayer({
       id: LAYER.tripsSelectedGlow,
@@ -136,6 +148,43 @@ function addHistoryLayers(map: MapLibreMap, colors: MapThemeColors): void {
       },
       layout: { "line-cap": "round", "line-join": "round" },
     });
+    map.addLayer({
+      id: LAYER.tripsLine,
+      type: "line",
+      source: SOURCE.trips,
+      paint: {
+        "line-color": colors.route,
+        "line-width": ["coalesce", ["get", "lineWidth"], 3],
+        "line-opacity": ["coalesce", ["get", "lineOpacity"], 0.9],
+      },
+      layout: { "line-cap": "round", "line-join": "round" },
+    });
+    map.addLayer({
+      id: LAYER.tripsArrows,
+      type: "symbol",
+      source: SOURCE.trips,
+      layout: {
+        "symbol-placement": "line",
+        "symbol-spacing": 55,
+        "icon-image": TRIP_ARROW_IMAGE,
+        "icon-size": [
+          "interpolate",
+          ["linear"],
+          ["get", "lineOpacity"],
+          0.22,
+          0.22,
+          0.95,
+          0.36,
+        ],
+        "icon-allow-overlap": true,
+        "icon-ignore-placement": true,
+        "icon-rotation-alignment": "map",
+      },
+      paint: {
+        "icon-color": colors.route,
+        "icon-opacity": ["coalesce", ["get", "lineOpacity"], 0.85],
+      },
+    });
   }
 
   if (!map.getSource(SOURCE.gaps)) {
@@ -149,11 +198,31 @@ function addHistoryLayers(map: MapLibreMap, colors: MapThemeColors): void {
       source: SOURCE.gaps,
       paint: {
         "line-color": colors.gapLine,
-        "line-width": ["case", ["==", ["get", "selected"], true], 4.5, 3],
-        "line-opacity": 0.9,
-        "line-dasharray": [2, 3],
+        "line-width": ["case", ["==", ["get", "selected"], true], 4, 2.5],
+        "line-opacity": 0.78,
+        "line-dasharray": [1.5, 2.5],
       },
       layout: { "line-cap": "round", "line-join": "round" },
+    });
+    map.addLayer({
+      id: LAYER.gapsLabels,
+      type: "symbol",
+      source: SOURCE.gaps,
+      layout: {
+        "symbol-placement": "line-center",
+        "text-field": ["get", "gapLabel"],
+        "text-size": 11,
+        "text-font": ["Open Sans Semibold", "Arial Unicode MS Bold"],
+        "text-allow-overlap": false,
+        "text-ignore-placement": false,
+        "text-padding": 4,
+      },
+      paint: {
+        "text-color": colors.pillText,
+        "text-halo-color": colors.pillHalo,
+        "text-halo-width": 2,
+        "text-halo-blur": 0.5,
+      },
     });
     map.addLayer({
       id: LAYER.gapsSelectedGlow,
@@ -162,10 +231,10 @@ function addHistoryLayers(map: MapLibreMap, colors: MapThemeColors): void {
       filter: ["==", ["get", "selected"], true],
       paint: {
         "line-color": colors.amber,
-        "line-width": 8,
-        "line-opacity": 0.4,
+        "line-width": 7,
+        "line-opacity": 0.38,
         "line-blur": 1,
-        "line-dasharray": [2, 3],
+        "line-dasharray": [1.5, 2.5],
       },
       layout: { "line-cap": "round", "line-join": "round" },
     });
@@ -181,50 +250,93 @@ function addHistoryLayers(map: MapLibreMap, colors: MapThemeColors): void {
       type: "circle",
       source: SOURCE.breadcrumbs,
       paint: {
-        "circle-radius": 3.5,
+        "circle-radius": 3,
         "circle-color": colors.seaGlass,
         "circle-stroke-width": 1,
         "circle-stroke-color": colors.markerStroke,
-        "circle-opacity": 0.92,
+        "circle-opacity": 0.82,
       },
     });
   }
 
-  if (!map.getSource(SOURCE.stops)) {
-    map.addSource(SOURCE.stops, {
-      type: "geojson",
-      data: { type: "FeatureCollection", features: [] },
-    });
+  if (!map.getLayer(LAYER.stopsBubble)) {
     map.addLayer({
       id: LAYER.stopsBubble,
       type: "circle",
       source: SOURCE.stops,
       paint: {
-        "circle-radius": ["get", "bubbleRadius"],
+        "circle-radius": ["+", ["get", "bubbleRadius"], 2],
         "circle-color": colors.seaGlass,
-        "circle-stroke-width": 1.5,
+        "circle-stroke-width": 2,
         "circle-stroke-color": colors.markerStroke,
-        "circle-opacity": 0.95,
+        "circle-opacity": 0.94,
       },
     });
     map.addLayer({
       id: LAYER.stopsSelectedRing,
       type: "circle",
       source: SOURCE.stops,
-      filter: ["==", ["get", "selected"], true],
+      filter: [
+        "any",
+        ["==", ["get", "selected"], true],
+        ["==", ["get", "hovered"], true],
+      ],
       paint: {
-        "circle-radius": ["+", ["get", "bubbleRadius"], 4],
+        "circle-radius": ["+", ["get", "bubbleRadius"], 6],
         "circle-color": colors.amber,
-        "circle-opacity": 0.3,
+        "circle-opacity": 0.28,
         "circle-blur": 0.4,
         "circle-stroke-width": 2,
         "circle-stroke-color": colors.amber,
+      },
+    });
+    map.addLayer({
+      id: LAYER.stopsLabels,
+      type: "symbol",
+      source: SOURCE.stops,
+      layout: {
+        "text-field": ["get", "pillLabel"],
+        "text-size": 11,
+        "text-font": ["Open Sans Semibold", "Arial Unicode MS Bold"],
+        "text-anchor": "top",
+        "text-offset": [0, 1.1],
+        "text-allow-overlap": false,
+        "text-optional": true,
+        "symbol-sort-key": ["-", ["get", "labelPriority"]],
+      },
+      paint: {
+        "text-color": colors.pillText,
+        "text-halo-color": colors.pillHalo,
+        "text-halo-width": 2,
+        "text-halo-blur": 0.5,
       },
     });
   }
 }
 
 export function applyHistoryPaint(map: MapLibreMap, colors: MapThemeColors): void {
+  if (map.getLayer(LAYER.hotspotsHeatmap)) {
+    map.setPaintProperty(LAYER.hotspotsHeatmap, "heatmap-intensity", [
+      "interpolate",
+      ["linear"],
+      ["zoom"],
+      9,
+      colors.thermalIntensity * 0.65,
+      14,
+      colors.thermalIntensity,
+    ]);
+  }
+  if (map.getLayer(LAYER.stopsDwellHeatmap)) {
+    map.setPaintProperty(LAYER.stopsDwellHeatmap, "heatmap-intensity", [
+      "interpolate",
+      ["linear"],
+      ["zoom"],
+      10,
+      colors.thermalIntensity * 0.55,
+      15,
+      colors.thermalIntensity * 0.95,
+    ]);
+  }
   if (map.getLayer(LAYER.tripsLine)) {
     map.setPaintProperty(LAYER.tripsLine, "line-color", colors.route);
   }
@@ -233,6 +345,10 @@ export function applyHistoryPaint(map: MapLibreMap, colors: MapThemeColors): voi
   }
   if (map.getLayer(LAYER.gapsLine)) {
     map.setPaintProperty(LAYER.gapsLine, "line-color", colors.gapLine);
+  }
+  if (map.getLayer(LAYER.gapsLabels)) {
+    map.setPaintProperty(LAYER.gapsLabels, "text-color", colors.pillText);
+    map.setPaintProperty(LAYER.gapsLabels, "text-halo-color", colors.pillHalo);
   }
   if (map.getLayer(LAYER.breadcrumbs)) {
     map.setPaintProperty(LAYER.breadcrumbs, "circle-color", colors.seaGlass);
@@ -249,6 +365,10 @@ export function applyHistoryPaint(map: MapLibreMap, colors: MapThemeColors): voi
       "circle-stroke-color",
       colors.markerStroke,
     );
+  }
+  if (map.getLayer(LAYER.stopsLabels)) {
+    map.setPaintProperty(LAYER.stopsLabels, "text-color", colors.pillText);
+    map.setPaintProperty(LAYER.stopsLabels, "text-halo-color", colors.pillHalo);
   }
 }
 
