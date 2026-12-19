@@ -230,3 +230,32 @@
     animation: none !important;
   }
 }
+
+.fmt-category-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: 9999px;
+  border: 1px solid var(--c2-border);
+  padding: 0.125rem 0.5rem;
+  font-size: 0.65rem;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--c2-sea-glass) 14%, var(--c2-harbor));
+  color: var(--c2-paper);
+}
+
+.fmt-category-pill-icon {
+  width: 0.75rem;
+  height: 0.75rem;
+  flex-shrink: 0;
+  color: var(--c2-petrol);
+}
+
+html[data-theme="dark"] .fmt-category-pill {
+  background: rgb(11 29 56 / 0.65);
+  color: var(--c2-lead);
+}
+
+html[data-theme="dark"] .fmt-category-pill-icon {
+  color: var(--c2-sea-glass);
+}
