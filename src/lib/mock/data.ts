@@ -396,16 +396,16 @@ function parseBoundToTst(param: string): number {
     const d = Number(localDate[3]);
     return Math.floor(new Date(y, m - 1, d, 0, 0, 0, 0).getTime() / 1000);
   }
-  const localDateTime =
+  const utcDateTime =
     /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/.exec(param);
-  if (localDateTime) {
-    const y = Number(localDateTime[1]);
-    const m = Number(localDateTime[2]);
-    const d = Number(localDateTime[3]);
-    const hh = Number(localDateTime[4]);
-    const mm = Number(localDateTime[5]);
-    const ss = Number(localDateTime[6]);
-    return Math.floor(new Date(y, m - 1, d, hh, mm, ss).getTime() / 1000);
+  if (utcDateTime) {
+    const y = Number(utcDateTime[1]);
+    const m = Number(utcDateTime[2]);
+    const d = Number(utcDateTime[3]);
+    const hh = Number(utcDateTime[4]);
+    const mm = Number(utcDateTime[5]);
+    const ss = Number(utcDateTime[6]);
+    return Math.floor(Date.UTC(y, m - 1, d, hh, mm, ss) / 1000);
   }
   const ms = Date.parse(param);
   if (Number.isNaN(ms)) return 0;
