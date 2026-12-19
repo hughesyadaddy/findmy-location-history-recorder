@@ -75,4 +75,50 @@ describe("recorder client", () => {
     expect(init.credentials).toBe("include");
     expect(init.cache).toBe("no-store");
   });
+
+  it("fetchLastLocations omits device when user is omitted and filters client-side", async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify([
+            { username: "alice", device: "findmy", lat: 1, lon: 2, tst: 1700000000, name: "Alice Smith", face: "iVBORw0KGgo=" },
+            { username: "alice", device: "iphone", lat: 1, lon: 2, tst: 1700000000 },
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const rows = await fetchLastLocations();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.username).toBe("alice");
+    expect(rows[0]?.device).toBe(DEVICE_NAME);
+    expect(rows[0]?.face).toBe("iVBORw0KGgo=");
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain("/api/0/last");
+    expect(String(init.body ?? "")).toBe("");
+  });
+
+  it("fetchLastLocations sends user and device when user is provided", async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify([
+            { username: "alice", device: "findmy", lat: 1, lon: 2, tst: 1700000000 },
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const rows = await fetchLastLocations({ user: "alice" });
+    expect(rows).toHaveLength(1);
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const params = new URLSearchParams(String(init.body ?? ""));
+    expect(params.get("user")).toBe("alice");
+    expect(params.get("device")).toBe(DEVICE_NAME);
+  });
 });
