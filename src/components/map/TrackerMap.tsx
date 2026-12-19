@@ -127,11 +127,18 @@ export function TrackerMap({
   onMobileMapUserGesture,
   resolvedTheme,
   hudInsets,
+  stopPlaceNames = {},
+  historyFace = null,
+  historyDisplayName,
 }: TrackerMapProps) {
     const containerRef = useRef<HTMLDivElement>(null);
     const mapInstance = useRef<maplibregl.Map | null>(null);
     const markersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
+    const stopAvatarMarkersRef = useRef<Map<string, maplibregl.Marker>>(
+      new Map(),
+    );
     const [clusterZoom, setClusterZoom] = useState(10);
+    const [hoveredStopId, setHoveredStopId] = useState<string | null>(null);
     const [mapReady, setMapReady] = useState(false);
     const isProgrammaticMoveRef = useRef(false);
     const programmaticTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
@@ -387,6 +394,10 @@ export function TrackerMap({
         const markers = markersRef.current;
         markers.forEach((m) => m.remove());
         markers.clear();
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshot at teardown
+        const stopAvatars = stopAvatarMarkersRef.current;
+        stopAvatars.forEach((m) => m.remove());
+        stopAvatars.clear();
         const removed = mapInstance.current;
         removed?.remove();
         mapInstance.current = null;
@@ -411,6 +422,8 @@ export function TrackerMap({
       const hotspots = buildHotspotsGeoJson(analysis.hotspots);
       const stops = buildStopsGeoJson(analysis.stops, {
         selectedId: selectedTimelineId,
+        hoveredId: hoveredStopId,
+        placeNames: stopPlaceNames,
       });
       const trips = buildTripsGeoJson(
         analysis.trips,
@@ -439,6 +452,8 @@ export function TrackerMap({
       mapColors,
       mapReady,
       selectedTimelineId,
+      hoveredStopId,
+      stopPlaceNames,
     ]);
 
     useEffect(() => {
@@ -478,6 +493,57 @@ export function TrackerMap({
       mapReady,
       pushHistoryToMap,
       selectedTimelineId,
+      hoveredStopId,
+      stopPlaceNames,
+    ]);
+
+    const buildStopAvatarEl = useCallback(() => {
+      const wrap = document.createElement("div");
+      wrap.className = "fmt-stop-avatar";
+      wrap.dataset.testid = "history-stop-avatar";
+      const faceSrc = faceDataUrl(historyFace ?? undefined);
+      if (faceSrc) {
+        const img = document.createElement("img");
+        img.src = faceSrc;
+        img.alt = "";
+        wrap.appendChild(img);
+      } else {
+        const span = document.createElement("span");
+        span.textContent = initials(historyDisplayName ?? "?");
+        wrap.appendChild(span);
+      }
+      return wrap;
+    }, [historyDisplayName, historyFace]);
+
+    useEffect(() => {
+      const map = mapInstance.current;
+      if (!map || !mapReady) return;
+
+      const clearStopAvatars = () => {
+        stopAvatarMarkersRef.current.forEach((m) => m.remove());
+        stopAvatarMarkersRef.current.clear();
+      };
+
+      if (!historyMode || !analysis) {
+        clearStopAvatars();
+        return;
+      }
+
+      clearStopAvatars();
+      for (const stop of analysis.stops) {
+        const el = buildStopAvatarEl();
+        const marker = new maplibregl.Marker({ element: el, anchor: "center" })
+          .setLngLat([stop.lon, stop.lat])
+          .addTo(map);
+        stopAvatarMarkersRef.current.set(stop.id, marker);
+      }
+
+      return clearStopAvatars;
+    }, [
+      analysis,
+      buildStopAvatarEl,
+      historyMode,
+      mapReady,
     ]);
 
     useEffect(() => {
@@ -542,6 +608,16 @@ export function TrackerMap({
         if (mobileLayoutRef.current) {
           onMobileHistoryFeatureTapRef.current?.();
         }
+      };
+
+      const onStopEnter = (e: maplibregl.MapLayerMouseEvent) => {
+        const id = e.features?.[0]?.properties?.id as string | undefined;
+        if (id) setHoveredStopId(id);
+        map.getCanvas().style.cursor = "pointer";
+      };
+      const onStopLeave = () => {
+        setHoveredStopId(null);
+        map.getCanvas().style.cursor = "";
       };
 
       const onEnter = () => {
@@ -611,8 +687,8 @@ export function TrackerMap({
       map.on("click", LAYER.tripsLine, onTripClick);
       map.on("click", LAYER.gapsLine, onGapClick);
       map.on("click", LAYER.breadcrumbs, onCrumbClick);
-      map.on("mouseenter", LAYER.stopsBubble, onEnter);
-      map.on("mouseleave", LAYER.stopsBubble, onLeave);
+      map.on("mouseenter", LAYER.stopsBubble, onStopEnter);
+      map.on("mouseleave", LAYER.stopsBubble, onStopLeave);
       map.on("mouseenter", LAYER.tripsLine, onEnter);
       map.on("mouseleave", LAYER.tripsLine, onLeave);
       map.on("mouseenter", LAYER.gapsLine, onEnter);
@@ -626,8 +702,8 @@ export function TrackerMap({
         map.off("click", LAYER.tripsLine, onTripClick);
         map.off("click", LAYER.gapsLine, onGapClick);
         map.off("click", LAYER.breadcrumbs, onCrumbClick);
-        map.off("mouseenter", LAYER.stopsBubble, onEnter);
-        map.off("mouseleave", LAYER.stopsBubble, onLeave);
+        map.off("mouseenter", LAYER.stopsBubble, onStopEnter);
+        map.off("mouseleave", LAYER.stopsBubble, onStopLeave);
         map.off("mouseenter", LAYER.tripsLine, onEnter);
         map.off("mouseleave", LAYER.tripsLine, onLeave);
         map.off("mouseenter", LAYER.gapsLine, onEnter);
