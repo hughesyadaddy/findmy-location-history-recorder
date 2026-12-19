@@ -298,7 +298,10 @@ export interface AppHeaderProps {
 
 export interface BottomSheetProps {
   children: ReactNode;
+  /** Plain-text peek for analytics / tests (`data-sheet-peek`). */
   barPeek?: string | null;
+  /** Rich one-line summary shown in the collapsed bar header. */
+  barPeekContent?: ReactNode;
   onHeightChange?: (heightPx: number, snap: SheetSnap) => void;
   sheetRef?: RefObject<HTMLDivElement | null>;
 }

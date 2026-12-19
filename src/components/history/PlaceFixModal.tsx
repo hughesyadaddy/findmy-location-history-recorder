@@ -109,7 +109,7 @@ function PlaceFixModalPanel({
       onClick={onClose}
     >
       <div
-        className="flex max-h-[min(90dvh,640px)] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-[var(--c2-border)] bg-[var(--c2-panel-strong)] shadow-2xl backdrop-blur-xl sm:rounded-2xl"
+        className="flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-[var(--c2-border)] bg-[var(--c2-panel-strong)] shadow-2xl backdrop-blur-xl sm:max-h-[min(90dvh,640px)] sm:rounded-2xl"
         role="dialog"
         aria-modal="true"
         aria-label="Fix place"
@@ -219,7 +219,10 @@ function PlaceFixModalPanel({
           {error ? <p className="mt-3 text-sm text-[var(--c2-amber)]">{error}</p> : null}
         </div>
 
-        <div className="flex shrink-0 flex-wrap gap-2 border-t border-[var(--c2-border)] p-4">
+        <div
+          className="flex shrink-0 flex-wrap gap-2 border-t border-[var(--c2-border)] p-4"
+          style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}
+        >
           {overrideId != null ? (
             <button
               type="button"

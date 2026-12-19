@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { Monitor, Moon, Radio, Sun } from "lucide-react";
+import { LogOut, Maximize2, Monitor, Moon, Radio, Sun } from "lucide-react";
 import { apiUrl } from "@/lib/config";
 import {
   forwardRef,
@@ -159,7 +159,7 @@ export const AppHeader = forwardRef<HTMLElement, AppHeaderSearchProps>(
         className="pointer-events-none fixed inset-x-0 top-0 z-[1000] flex justify-center px-3 pt-[max(0.75rem,env(safe-area-inset-top))]"
         data-testid="app-header"
       >
-        <div className="c2-glass-nav pointer-events-auto w-full max-w-3xl">
+        <div className="c2-glass-nav c2-mobile-chrome pointer-events-auto w-full max-w-3xl">
           <button
             type="button"
             className="shrink-0 rounded-full border-0 bg-transparent p-0"
@@ -204,7 +204,8 @@ export const AppHeader = forwardRef<HTMLElement, AppHeaderSearchProps>(
               <ul
                 id={`${listId}-listbox`}
                 role="listbox"
-                className="absolute left-0 right-0 top-[calc(100%+0.35rem)] max-h-64 overflow-y-auto rounded-2xl border border-[var(--c2-border)] bg-[var(--c2-panel-strong)] p-1 shadow-xl backdrop-blur-xl"
+                className="absolute left-0 right-0 top-[calc(100%+0.35rem)] z-20 max-h-[55dvh] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--c2-border)] bg-[var(--c2-panel-strong)] p-1 shadow-xl backdrop-blur-xl sm:max-h-64"
+                style={{ overscrollBehavior: "contain" }}
               >
                 {matches.map((p, i) => {
                   const active = i === activeIndex;
@@ -216,7 +217,7 @@ export const AppHeader = forwardRef<HTMLElement, AppHeaderSearchProps>(
                         role="option"
                         aria-selected={active}
                         className={clsx(
-                          "flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-sm transition-colors",
+                          "flex min-h-[44px] w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-sm transition-colors",
                           active
                             ? "bg-[color-mix(in_srgb,var(--c2-amber)_22%,transparent)] text-[var(--c2-paper)]"
                             : "text-[var(--c2-lead)] hover:bg-[color-mix(in_srgb,var(--c2-harbor)_55%,transparent)]",
@@ -282,11 +283,28 @@ export const AppHeader = forwardRef<HTMLElement, AppHeaderSearchProps>(
 
           <button
             type="button"
-            className="hidden shrink-0 rounded-full border border-[var(--c2-border)] px-3 py-1.5 text-xs font-semibold text-[var(--c2-lead)] sm:inline"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--c2-border)] text-[var(--c2-lead)] sm:hidden"
+            aria-label="Fit all on map"
+            onClick={onFitAll}
+          >
+            <Maximize2 className="h-3.5 w-3.5" aria-hidden />
+          </button>
+
+          <button
+            type="button"
+            className="hidden shrink-0 rounded-full border border-[var(--c2-border)] px-3 py-1.5 text-xs font-semibold text-[var(--c2-lead)] sm:inline-flex"
             onClick={onFitAll}
           >
             Fit all
           </button>
+
+          <a
+            href={logoutUrl}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--c2-border)] text-[var(--c2-muted)] no-underline hover:text-[var(--c2-paper)] sm:hidden"
+            aria-label="Sign out"
+          >
+            <LogOut className="h-3.5 w-3.5" aria-hidden />
+          </a>
 
           <a
             href={logoutUrl}

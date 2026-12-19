@@ -12,6 +12,9 @@ import { PeopleList } from "@/components/people/PeopleList";
 import { ProfileCard } from "@/components/people/ProfileCard";
 import { AuthExpiredBanner } from "@/components/ui/AuthExpiredBanner";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { Avatar } from "@/components/ui/Avatar";
+import { formatRelativeTime } from "@/components/ui/avatarUtils";
+import { useAppZoomPrevention } from "@/hooks/useAppZoomPrevention";
 import { useHudInsets } from "@/hooks/useHudInsets";
 import { useIsMobile } from "@/hooks/useMediaQuery";
 import { useTheme } from "@/hooks/useTheme";
@@ -148,6 +151,7 @@ function PersonHistorySkeleton() {
 }
 
 export function TrackerApp() {
+  useAppZoomPrevention();
   const isMobile = useIsMobile();
   const { state: urlState, push, replace } = useUrlState();
   const { preference: themePreference, resolved: resolvedTheme, cycle: cycleTheme } =
@@ -639,13 +643,64 @@ export function TrackerApp() {
     [analysis?.gaps],
   );
 
-  const sheetPeek = useMemo(() => {
-    if (!urlState.selectedId || !analysis) return null;
-    const stop = analysis.stops.find((s) => s.id === urlState.selectedId);
-    if (!stop) return null;
-    const place = stopPlaces[stop.id];
-    return place?.name?.trim() || stop.placeLabel || "Selected stop";
-  }, [analysis, stopPlaces, urlState.selectedId]);
+  const sheetBarPeek = useMemo(() => {
+    const count = people.length;
+    if (selectedPerson) {
+      if (urlState.selectedId && analysis) {
+        const stop = analysis.stops.find((s) => s.id === urlState.selectedId);
+        if (stop) {
+          const place = stopPlaces[stop.id];
+          return (
+            place?.name?.trim() || stop.placeLabel || "Selected stop"
+          );
+        }
+      }
+      const recency = formatRelativeTime(selectedPerson.last?.tst);
+      return `${selectedPerson.displayName} · ${recency}`;
+    }
+    return count > 0
+      ? `${count} people · Tap to browse`
+      : "Tap to browse people";
+  }, [
+    analysis,
+    people.length,
+    selectedPerson,
+    stopPlaces,
+    urlState.selectedId,
+  ]);
+
+  const sheetBarPeekContent = useMemo(() => {
+    if (!selectedPerson) {
+      return (
+        <span className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--c2-sea-glass)]">
+          {sheetBarPeek}
+        </span>
+      );
+    }
+    const subtitle =
+      urlState.selectedId && analysis
+        ? sheetBarPeek
+        : formatRelativeTime(selectedPerson.last?.tst);
+    return (
+      <>
+        <Avatar
+          name={selectedPerson.displayName}
+          face={selectedPerson.face}
+          size={28}
+          lastTst={selectedPerson.last?.tst}
+        />
+        <span className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--c2-paper)]">
+          <span className="font-semibold">{selectedPerson.displayName}</span>
+          <span className="text-[var(--c2-sea-glass)]"> · {subtitle}</span>
+        </span>
+      </>
+    );
+  }, [
+    analysis,
+    selectedPerson,
+    sheetBarPeek,
+    urlState.selectedId,
+  ]);
 
   const fixInitial =
     fixStop && stopPlaces[fixStop.id] ? stopPlaces[fixStop.id]! : null;
@@ -784,7 +839,8 @@ export function TrackerApp() {
           <BottomSheet
             ref={sheetRef}
             sheetRef={sheetOuterRef}
-            barPeek={sheetPeek}
+            barPeek={sheetBarPeek}
+            barPeekContent={sheetBarPeekContent}
             onHeightChange={(px) => onSheetHeightChange(px)}
           >
             {authBanner}
