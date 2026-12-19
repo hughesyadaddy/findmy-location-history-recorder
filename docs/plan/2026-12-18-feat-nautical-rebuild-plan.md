@@ -6,6 +6,7 @@ vgv_next:
 
 # Feature plan: Nautical rebuild
 
+**Product:** **Kilroy the Creeper - FindMy Location History Recorder**  
 **Date:** 2026-12-18  
 **Branching:** Wave 1 shards branch from `cursor/shard-0-foundation-9206` (or latest foundation push). Wave 2 opens one integration PR to `main`.
 
