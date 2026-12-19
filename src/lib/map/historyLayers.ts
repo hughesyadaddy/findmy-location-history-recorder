@@ -7,6 +7,7 @@ export type HistoryGeo = {
   hotspots: GeoJSON.FeatureCollection;
   stops: GeoJSON.FeatureCollection;
   trips: GeoJSON.FeatureCollection;
+  gaps: GeoJSON.FeatureCollection;
 };
 
 function addHistoryLayers(map: MapLibreMap, colors: MapThemeColors): void {
@@ -75,6 +76,39 @@ function addHistoryLayers(map: MapLibreMap, colors: MapThemeColors): void {
     });
   }
 
+  if (!map.getSource(SOURCE.gaps)) {
+    map.addSource(SOURCE.gaps, {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
+    map.addLayer({
+      id: LAYER.gapsLine,
+      type: "line",
+      source: SOURCE.gaps,
+      paint: {
+        "line-color": colors.gapLine,
+        "line-width": ["case", ["==", ["get", "selected"], true], 4.5, 3],
+        "line-opacity": 0.9,
+        "line-dasharray": [2, 3],
+      },
+      layout: { "line-cap": "round", "line-join": "round" },
+    });
+    map.addLayer({
+      id: LAYER.gapsSelectedGlow,
+      type: "line",
+      source: SOURCE.gaps,
+      filter: ["==", ["get", "selected"], true],
+      paint: {
+        "line-color": colors.amber,
+        "line-width": 8,
+        "line-opacity": 0.4,
+        "line-blur": 1,
+        "line-dasharray": [2, 3],
+      },
+      layout: { "line-cap": "round", "line-join": "round" },
+    });
+  }
+
   if (!map.getSource(SOURCE.stops)) {
     map.addSource(SOURCE.stops, {
       type: "geojson",
@@ -116,6 +150,9 @@ export function applyHistoryPaint(map: MapLibreMap, colors: MapThemeColors): voi
   if (map.getLayer(LAYER.tripsLine)) {
     map.setPaintProperty(LAYER.tripsLine, "line-color", colors.route);
   }
+  if (map.getLayer(LAYER.gapsLine)) {
+    map.setPaintProperty(LAYER.gapsLine, "line-color", colors.gapLine);
+  }
   if (map.getLayer(LAYER.stopsBubble)) {
     map.setPaintProperty(LAYER.stopsBubble, "circle-color", colors.seaGlass);
     map.setPaintProperty(
@@ -137,16 +174,18 @@ export function syncHistoryGeoJson(
     const h = map.getSource(SOURCE.hotspots) as GeoJSONSource | undefined;
     const t = map.getSource(SOURCE.trips) as GeoJSONSource | undefined;
     const s = map.getSource(SOURCE.stops) as GeoJSONSource | undefined;
+    const g = map.getSource(SOURCE.gaps) as GeoJSONSource | undefined;
     h?.setData(data.hotspots);
     t?.setData(data.trips);
     s?.setData(data.stops);
+    g?.setData(data.gaps);
   };
   if (map.isStyleLoaded()) run();
   else map.once("styledata", run);
 }
 
 export function clearHistoryGeoJson(map: MapLibreMap): void {
-  for (const id of [SOURCE.stops, SOURCE.trips, SOURCE.hotspots]) {
+  for (const id of [SOURCE.stops, SOURCE.trips, SOURCE.gaps, SOURCE.hotspots]) {
     const src = map.getSource(id) as GeoJSONSource | undefined;
     src?.setData({ type: "FeatureCollection", features: [] });
   }

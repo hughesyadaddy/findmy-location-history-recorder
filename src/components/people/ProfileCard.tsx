@@ -3,7 +3,10 @@
 import { Crosshair, ChevronLeft } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { EyebrowPill } from "@/components/ui/EyebrowPill";
-import { formatRelativeTime } from "@/components/ui/avatarUtils";
+import {
+  formatDurationSeconds,
+  formatRelativeTime,
+} from "@/components/ui/avatarUtils";
 import type { ProfileCardProps } from "@/types/contracts";
 
 export type ProfileCardExtras = ProfileCardProps & {
@@ -14,6 +17,7 @@ export type ProfileCardExtras = ProfileCardProps & {
 export function ProfileCard({
   person,
   place,
+  ongoingGap,
   onClose,
   hotspotCount,
   onRecenter,
@@ -67,6 +71,20 @@ export function ProfileCard({
           <p className="truncate text-xs text-[var(--c2-lead)]">{placeLine}</p>
         </div>
       </div>
+
+      {ongoingGap ? (
+        <p
+          className="mt-3 rounded-xl border border-[color-mix(in_srgb,var(--c2-amber)_40%,transparent)] bg-[color-mix(in_srgb,var(--c2-amber)_8%,transparent)] px-3 py-2 text-xs font-medium text-[var(--c2-amber)]"
+          data-ongoing-gap
+        >
+          Location unavailable since{" "}
+          {new Date(ongoingGap.startTst * 1000).toLocaleTimeString([], {
+            hour: "numeric",
+            minute: "2-digit",
+          })}{" "}
+          ({formatDurationSeconds(ongoingGap.durationS)})
+        </p>
+      ) : null}
 
       {hotspotCount !== undefined && hotspotCount > 0 ? (
         <div className="mt-3">

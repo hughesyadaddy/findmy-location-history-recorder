@@ -82,6 +82,22 @@ export interface TripSegment {
   pointTsts: number[];
 }
 
+/** Unaccounted time with no location fixes (signal loss / sharing paused). */
+export interface GapSegment {
+  kind: "gap";
+  id: string;
+  startTst: number;
+  endTst: number;
+  durationS: number;
+  fromLat: number;
+  fromLon: number;
+  toLat: number;
+  toLon: number;
+  movedM: number;
+  /** Range still open and last fix older than {@link SIGNAL_GAP_S}. */
+  ongoing?: boolean;
+}
+
 /**
  * Visit-frequency cluster over a 30-day lookback (stop hotspots).
  */
@@ -102,9 +118,8 @@ export interface TrackAnalysis {
   toTst: number;
   stops: StopSegment[];
   trips: TripSegment[];
+  gaps: GapSegment[];
   hotspots: HotspotCluster[];
-  /** Sparse gaps where moved=0 or signal loss exceeded threshold */
-  signalGapIds: string[];
 }
 
 /* -------------------------------------------------------------------------- */
@@ -268,6 +283,7 @@ export interface TrackerMapHandle {
   fitAll: () => void;
   flyToPerson: (key: string) => void;
   flyToStop: (lat: number, lon: number) => void;
+  flyToGap: (gap: GapSegment) => void;
 }
 
 export interface AppHeaderProps {
@@ -299,6 +315,7 @@ export interface PeopleListProps {
 export interface ProfileCardProps {
   person: PersonSummary;
   place?: StopPlaceResult | null;
+  ongoingGap?: GapSegment | null;
   onClose?: () => void;
 }
 

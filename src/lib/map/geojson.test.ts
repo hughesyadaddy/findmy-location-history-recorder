@@ -172,7 +172,7 @@ describe("computeAnalysisBounds", () => {
       stops,
       trips,
       hotspots,
-      signalGapIds: [],
+      gaps: [],
     };
     const bounds = computeAnalysisBounds(analysis, locations);
     expect(bounds).not.toBeNull();

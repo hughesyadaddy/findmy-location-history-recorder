@@ -9,6 +9,8 @@ export const LAYER = {
   hotspotsGlow: "fmt-hotspots-glow",
   tripsLine: "fmt-trips-line",
   tripsSelectedGlow: "fmt-trips-selected-glow",
+  gapsLine: "fmt-gaps-line",
+  gapsSelectedGlow: "fmt-gaps-selected-glow",
   stopsBubble: "fmt-stops-bubble",
   stopsSelectedRing: "fmt-stops-selected-ring",
 } as const;
@@ -16,6 +18,7 @@ export const LAYER = {
 export const SOURCE = {
   hotspots: "fmt-hotspots",
   trips: "fmt-trips",
+  gaps: "fmt-gaps",
   stops: "fmt-stops",
 } as const;
 

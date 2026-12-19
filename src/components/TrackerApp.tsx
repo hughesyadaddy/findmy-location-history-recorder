@@ -396,7 +396,12 @@ export function TrackerApp() {
         ]);
         if (cancelled) return;
 
-        const nextAnalysis = analyzeTrack(active, thirtyDay);
+        const nowTst = Math.floor(Date.now() / 1000);
+        const rangeIncludesNow = rangeWindow.toTst >= nowTst - 120;
+        const nextAnalysis = analyzeTrack(active, thirtyDay, {
+          nowTst,
+          rangeIncludesNow,
+        });
         setHistoryLocations(active);
         setAnalysis(nextAnalysis);
 
@@ -432,6 +437,11 @@ export function TrackerApp() {
 
   useEffect(() => {
     if (!analysis || !urlState.selectedId) return;
+    const gap = analysis.gaps.find((g) => g.id === urlState.selectedId);
+    if (gap) {
+      mapRef.current?.flyToGap(gap);
+      return;
+    }
     const stop = analysis.stops.find((s) => s.id === urlState.selectedId);
     if (stop) mapRef.current?.flyToStop(stop.lat, stop.lon);
   }, [analysis, urlState.selectedId]);
@@ -440,7 +450,8 @@ export function TrackerApp() {
     if (!urlState.selectedId || !analysis) return;
     const valid =
       analysis.stops.some((s) => s.id === urlState.selectedId) ||
-      analysis.trips.some((t) => t.id === urlState.selectedId);
+      analysis.trips.some((t) => t.id === urlState.selectedId) ||
+      analysis.gaps.some((g) => g.id === urlState.selectedId);
     if (!valid) patchUrl({ selectedId: null }, "replace");
   }, [analysis, patchUrl, urlState.selectedId]);
 
@@ -498,6 +509,11 @@ export function TrackerApp() {
       ? historyLocations
       : (people.map((p) => p.last).filter(Boolean) as RecorderLocation[]);
 
+  const ongoingGap = useMemo(
+    () => analysis?.gaps.find((g) => g.ongoing) ?? null,
+    [analysis?.gaps],
+  );
+
   const sheetPeek = useMemo(() => {
     if (!urlState.selectedId || !analysis) return null;
     const stop = analysis.stops.find((s) => s.id === urlState.selectedId);
@@ -524,6 +540,7 @@ export function TrackerApp() {
               ? (stopPlaces[urlState.selectedId] ?? null)
               : null
           }
+          ongoingGap={ongoingGap}
           hotspotCount={analysis.hotspots.length}
           onClose={clearPerson}
           onRecenter={() => mapRef.current?.fitAll()}

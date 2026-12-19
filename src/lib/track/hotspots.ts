@@ -13,7 +13,7 @@ import {
   HOTSPOT_RADIUS_M,
 } from "./constants";
 import { filterLocations } from "./filter";
-import { segmentFilteredPoints } from "./segment";
+import { segmentFilteredPoints, type SegmentOptions } from "./segment";
 
 export interface HotspotPresentation extends HotspotCluster {
   visitDays: number;
@@ -150,9 +150,10 @@ export function deviceKeyFromLocations(
 export function analyzeTrack(
   activeLocations: RecorderLocation[],
   thirtyDayLocations?: RecorderLocation[],
+  segmentOptions?: SegmentOptions,
 ): TrackAnalysis {
   const filtered = filterLocations(activeLocations);
-  const { stops, trips, signalGapIds } = segmentFilteredPoints(filtered);
+  const { stops, trips, gaps } = segmentFilteredPoints(filtered, segmentOptions);
   const sorted = [...filtered].sort((a, b) => a.tst - b.tst);
   const fromTst = sorted[0]?.tst ?? 0;
   const toTst = sorted[sorted.length - 1]?.tst ?? 0;
@@ -165,7 +166,7 @@ export function analyzeTrack(
     toTst,
     stops,
     trips,
+    gaps,
     hotspots,
-    signalGapIds,
   };
 }

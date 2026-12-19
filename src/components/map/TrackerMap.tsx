@@ -5,6 +5,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Supercluster from "supercluster";
 import type {
+  GapSegment,
   RecorderLocation,
   TrackerMapHandle,
   TrackerMapProps,
@@ -16,10 +17,12 @@ import {
   LAYER,
 } from "@/lib/map/constants";
 import {
+  buildGapsGeoJson,
   buildHotspotsGeoJson,
   buildStopsGeoJson,
   buildTripsGeoJson,
   computeAnalysisBounds,
+  gapBounds,
 } from "@/lib/map/geojson";
 import { mapFitPadding } from "@/lib/map/fitPadding";
 import {
@@ -279,17 +282,36 @@ export function TrackerMap({
       [flyToLonLat],
     );
 
+    const flyToGap = useCallback(
+      (gap: GapSegment) => {
+        const map = mapInstance.current;
+        if (!map) return;
+        const bounds = gapBounds(gap);
+        if (!bounds) return;
+        const b = new maplibregl.LngLatBounds(bounds[0], bounds[1]);
+        runProgrammaticCamera(() => {
+          map.fitBounds(b, {
+            padding: getPadding(),
+            maxZoom: 14,
+            duration: 900,
+          });
+        });
+      },
+      [getPadding, runProgrammaticCamera],
+    );
+
     useEffect(() => {
       const handle: TrackerMapHandle = {
         fitAll: fitAllImpl,
         flyToPerson,
         flyToStop,
+        flyToGap,
       };
       if (mapRef) mapRef.current = handle;
       return () => {
         if (mapRef?.current === handle) mapRef.current = null;
       };
-    }, [mapRef, fitAllImpl, flyToPerson, flyToStop]);
+    }, [mapRef, fitAllImpl, flyToPerson, flyToStop, flyToGap]);
 
     const index = useMemo(() => {
       const sc = new Supercluster<PinProps, PinProps>({
@@ -397,7 +419,12 @@ export function TrackerMap({
         historyLocations,
         selectedTimelineId,
       );
-      syncHistoryGeoJson(map, { hotspots, stops, trips }, mapColors);
+      const gaps = buildGapsGeoJson(
+        analysis.gaps,
+        selectedTimelineId,
+        mapColors.gapLine,
+      );
+      syncHistoryGeoJson(map, { hotspots, stops, trips, gaps }, mapColors);
       installDebugHook(map);
     }, [
       analysis,
@@ -498,6 +525,18 @@ export function TrackerMap({
         }
       };
 
+      const onGapClick = (e: maplibregl.MapLayerMouseEvent) => {
+        const feat = e.features?.[0];
+        const id = feat?.properties?.id as string | undefined;
+        if (!id) return;
+        e.preventDefault();
+        historyFeatureClickAtRef.current = performance.now();
+        onTimelineSelectRef.current({ kind: "gap", id });
+        if (mobileLayoutRef.current) {
+          onMobileHistoryFeatureTapRef.current?.();
+        }
+      };
+
       const onEnter = () => {
         map.getCanvas().style.cursor = "pointer";
       };
@@ -507,18 +546,24 @@ export function TrackerMap({
 
       map.on("click", LAYER.stopsBubble, onStopClick);
       map.on("click", LAYER.tripsLine, onTripClick);
+      map.on("click", LAYER.gapsLine, onGapClick);
       map.on("mouseenter", LAYER.stopsBubble, onEnter);
       map.on("mouseleave", LAYER.stopsBubble, onLeave);
       map.on("mouseenter", LAYER.tripsLine, onEnter);
       map.on("mouseleave", LAYER.tripsLine, onLeave);
+      map.on("mouseenter", LAYER.gapsLine, onEnter);
+      map.on("mouseleave", LAYER.gapsLine, onLeave);
 
       return () => {
         map.off("click", LAYER.stopsBubble, onStopClick);
         map.off("click", LAYER.tripsLine, onTripClick);
+        map.off("click", LAYER.gapsLine, onGapClick);
         map.off("mouseenter", LAYER.stopsBubble, onEnter);
         map.off("mouseleave", LAYER.stopsBubble, onLeave);
         map.off("mouseenter", LAYER.tripsLine, onEnter);
         map.off("mouseleave", LAYER.tripsLine, onLeave);
+        map.off("mouseenter", LAYER.gapsLine, onEnter);
+        map.off("mouseleave", LAYER.gapsLine, onLeave);
       };
     }, [analysis, historyMode, mapReady]);
 
@@ -529,7 +574,7 @@ export function TrackerMap({
       const onMapClick = (e: maplibregl.MapMouseEvent) => {
         if (performance.now() - historyFeatureClickAtRef.current < 400) return;
         const feats = map.queryRenderedFeatures(e.point, {
-          layers: [LAYER.stopsBubble, LAYER.tripsLine],
+          layers: [LAYER.stopsBubble, LAYER.tripsLine, LAYER.gapsLine],
         });
         if (feats.length) return;
         if (mobileLayoutRef.current) {

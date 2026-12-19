@@ -20,6 +20,7 @@ export {
   segmentLocations,
   tripDurationS,
   tripPolylineCoordinates,
+  type SegmentOptions,
   type SegmentResult,
 } from "./segment";
 export {

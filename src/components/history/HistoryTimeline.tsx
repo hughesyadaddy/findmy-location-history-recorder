@@ -1,6 +1,7 @@
 "use client";
 
 import clsx from "clsx";
+import { WifiOff } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { CategoryPill } from "@/components/ui/CategoryPill";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -9,6 +10,7 @@ import {
   formatDurationSeconds,
 } from "@/components/ui/avatarUtils";
 import type {
+  GapSegment,
   HistoryTimelineProps,
   StopSegment,
   TripSegment,
@@ -17,11 +19,19 @@ import { hotspotForStop } from "./geoMatch";
 
 type TimelineRow =
   | { kind: "stop"; stop: StopSegment }
-  | { kind: "trip"; trip: TripSegment };
+  | { kind: "trip"; trip: TripSegment }
+  | { kind: "gap"; gap: GapSegment };
 
 export type HistoryTimelineExtras = HistoryTimelineProps & {
   onFixStop?: (stop: StopSegment) => void;
 };
+
+function formatSince(tst: number): string {
+  return new Date(tst * 1000).toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
 
 export function HistoryTimeline({
   analysis,
@@ -42,9 +52,12 @@ export function HistoryTimeline({
     for (const trip of analysis.trips) {
       items.push({ tst: trip.startTst, row: { kind: "trip", trip } });
     }
+    for (const gap of analysis.gaps) {
+      items.push({ tst: gap.startTst, row: { kind: "gap", gap } });
+    }
     items.sort((a, b) => a.tst - b.tst);
     return items.map((i) => i.row);
-  }, [analysis.stops, analysis.trips]);
+  }, [analysis.gaps, analysis.stops, analysis.trips]);
 
   useEffect(() => {
     if (!selectedId) return;
@@ -52,7 +65,12 @@ export function HistoryTimeline({
     el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [selectedId]);
 
-  if (!loading && analysis.stops.length === 0 && analysis.trips.length === 0) {
+  if (
+    !loading &&
+    analysis.stops.length === 0 &&
+    analysis.trips.length === 0 &&
+    analysis.gaps.length === 0
+  ) {
     return (
       <p className="px-4 py-6 text-center text-sm text-[var(--c2-muted)]">
         No stops in this range
@@ -87,6 +105,76 @@ export function HistoryTimeline({
               <p className="text-xs font-medium text-[var(--c2-sky)]">
                 Travel · {Math.round(trip.distanceM)} m
               </p>
+            </li>
+          );
+        }
+
+        if (row.kind === "gap") {
+          const { gap } = row;
+          const selected = selectedId === gap.id;
+          const label = gap.ongoing
+            ? "Location unavailable"
+            : "Location off / unavailable";
+          return (
+            <li key={gap.id} className="relative">
+              <div
+                className="absolute left-0 top-2 flex h-3 w-3 items-center justify-center rounded-full border border-[var(--c2-amber)] bg-[color-mix(in_srgb,var(--c2-amber)_25%,transparent)]"
+                aria-hidden
+              >
+                <span className="h-1 w-1 rounded-full bg-[var(--c2-amber)]" />
+              </div>
+              <article
+                ref={(el) => {
+                  if (el) rowRefs.current.set(gap.id, el);
+                  else rowRefs.current.delete(gap.id);
+                }}
+                data-timeline-key={`gap:${gap.id}`}
+                data-timeline-selected={selected ? "true" : undefined}
+                className={clsx(
+                  "ml-2 rounded-2xl border p-3 transition-shadow",
+                  selected
+                    ? "c2-selected-ring border-[color-mix(in_srgb,var(--c2-amber)_45%,transparent)] bg-[color-mix(in_srgb,var(--c2-amber)_8%,transparent)]"
+                    : "border-[color-mix(in_srgb,var(--c2-amber)_35%,transparent)] bg-[color-mix(in_srgb,var(--c2-amber)_6%,transparent)]",
+                )}
+              >
+                <button
+                  type="button"
+                  className="fmt-timeline-selectable w-full text-left"
+                  onClick={() => onSelect(selected ? null : gap.id)}
+                >
+                  <div className="flex items-start gap-2">
+                    <WifiOff
+                      className="mt-0.5 h-4 w-4 shrink-0 text-[var(--c2-amber)]"
+                      aria-hidden
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="c2-display text-sm text-[var(--c2-paper)]">
+                        {label}
+                      </p>
+                      {gap.ongoing ? (
+                        <p className="mt-1 text-xs text-[var(--c2-lead)]">
+                          Location unavailable since {formatSince(gap.startTst)} (
+                          {formatDurationSeconds(gap.durationS)} unaccounted)
+                        </p>
+                      ) : (
+                        <>
+                          <p className="mt-1 text-xs text-[var(--c2-lead)]">
+                            {formatClockRange(gap.startTst, gap.endTst)}
+                          </p>
+                          <p className="mt-0.5 text-xs font-medium text-[var(--c2-amber)]">
+                            {formatDurationSeconds(gap.durationS)} unaccounted
+                          </p>
+                          {gap.movedM <= 50 ? (
+                            <p className="mt-1 text-[10px] text-[var(--c2-muted)]">
+                              Reappeared at same spot
+                            </p>
+                          ) : null}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </button>
+              </article>
             </li>
           );
         }

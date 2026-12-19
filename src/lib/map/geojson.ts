@@ -1,4 +1,5 @@
 import type {
+  GapSegment,
   HotspotCluster,
   RecorderLocation,
   StopSegment,
@@ -153,6 +154,57 @@ export function tripGeoJsonHasOnlyLineFeatures(
   return collection.features.every(
     (f) => f.geometry.type === "LineString" && f.geometry.coordinates.length >= 2,
   );
+}
+
+const GAP_DRAW_MIN_M = 50;
+
+export function buildGapsGeoJson(
+  gaps: GapSegment[],
+  selectedId: string | null,
+  gapLineColor: string,
+): GeoJSON.FeatureCollection<GeoJSON.LineString> {
+  const features: GeoJSON.Feature<GeoJSON.LineString>[] = [];
+  for (const gap of gaps) {
+    if (gap.movedM <= GAP_DRAW_MIN_M) continue;
+    features.push({
+      type: "Feature",
+      properties: {
+        id: gap.id,
+        selected: gap.id === selectedId,
+        movedM: gap.movedM,
+        durationS: gap.durationS,
+        lineColor: gapLineColor,
+      },
+      geometry: {
+        type: "LineString",
+        coordinates: [
+          [gap.fromLon, gap.fromLat],
+          [gap.toLon, gap.toLat],
+        ],
+      },
+    });
+  }
+  return { type: "FeatureCollection", features };
+}
+
+export function gapBounds(
+  gap: GapSegment,
+): LngLatBoundsLike | null {
+  const west = Math.min(gap.fromLon, gap.toLon);
+  const east = Math.max(gap.fromLon, gap.toLon);
+  const south = Math.min(gap.fromLat, gap.toLat);
+  const north = Math.max(gap.fromLat, gap.toLat);
+  if (west === east && south === north) {
+    const pad = 0.003;
+    return [
+      [west - pad, south - pad],
+      [east + pad, north + pad],
+    ];
+  }
+  return [
+    [west, south],
+    [east, north],
+  ];
 }
 
 export function computeAnalysisBounds(

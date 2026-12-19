@@ -1,4 +1,9 @@
-import type { RecorderLocation, StopSegment, TripSegment } from "@/types/contracts";
+import type {
+  GapSegment,
+  RecorderLocation,
+  StopSegment,
+  TripSegment,
+} from "@/types/contracts";
 import {
   douglasPeucker,
   haversineMeters,
@@ -33,17 +38,31 @@ type SegmentMode =
 export interface SegmentResult {
   stops: StopSegment[];
   trips: TripSegment[];
-  signalGapIds: string[];
+  gaps: GapSegment[];
+}
+
+export interface SegmentOptions {
+  /** Wall clock for trailing ongoing gap (unix s). */
+  nowTst?: number;
+  /** When true and last fix is stale, append an ongoing gap to now. */
+  rangeIncludesNow?: boolean;
 }
 
 function distToCentroid(loc: RecorderLocation, c: LatLon): number {
   return haversineMeters(loc.lat, loc.lon, c.lat, c.lon);
 }
 
-function finalizeStop(pending: PendingStop): StopSegment | null {
+function trimPointsThrough(
+  points: RecorderLocation[],
+  endTst: number,
+): RecorderLocation[] {
+  return points.filter((p) => p.tst <= endTst);
+}
+
+function finalizeStop(pending: PendingStop, leaveTst?: number): StopSegment | null {
   if (pending.points.length === 0) return null;
-  const leaveTst = pending.points[pending.points.length - 1].tst;
-  const duration = leaveTst - pending.arriveTst;
+  const leave = leaveTst ?? pending.points[pending.points.length - 1]!.tst;
+  const duration = leave - pending.arriveTst;
   if (duration < STOP_MIN_DURATION_S) return null;
   const c = weightedCentroid(
     pending.points.map((p) => ({ lat: p.lat, lon: p.lon, acc: p.acc })),
@@ -52,31 +71,35 @@ function finalizeStop(pending: PendingStop): StopSegment | null {
     kind: "stop",
     id: `stop-${pending.arriveTst}`,
     arriveTst: pending.arriveTst,
-    leaveTst,
+    leaveTst: leave,
     lat: c.lat,
     lon: c.lon,
     pointCount: pending.points.length,
   };
 }
 
-function finalizeTrip(pending: PendingTrip): TripSegment | null {
-  if (pending.points.length < 2) return null;
-  const endTst = pending.points[pending.points.length - 1].tst;
-  const coords: LatLon[] = pending.points.map((p) => ({
+function finalizeTrip(pending: PendingTrip, endTst?: number): TripSegment | null {
+  const points =
+    endTst !== undefined
+      ? trimPointsThrough(pending.points, endTst)
+      : pending.points;
+  if (points.length < 2) return null;
+  const end = endTst ?? points[points.length - 1]!.tst;
+  const coords: LatLon[] = points.map((p) => ({
     lat: p.lat,
     lon: p.lon,
   }));
   const simplified = douglasPeucker(coords, TRIP_SIMPLIFY_TOLERANCE_M);
   const simplifiedPoints =
     simplified.length >= 2
-      ? matchSimplifiedToTimestamps(pending.points, simplified)
-      : pending.points;
+      ? matchSimplifiedToTimestamps(points, simplified)
+      : points;
   const pointTsts = simplifiedPoints.map((p) => p.tst);
   return {
     kind: "trip",
     id: `trip-${pending.startTst}`,
     startTst: pending.startTst,
-    endTst,
+    endTst: end,
     distanceM: pathLengthM(coords),
     pointTsts,
   };
@@ -109,17 +132,75 @@ function refreshCentroid(stop: PendingStop): void {
   );
 }
 
+function buildGap(
+  prev: RecorderLocation,
+  next: RecorderLocation,
+  gaps: GapSegment[],
+): void {
+  const movedM = haversineMeters(prev.lat, prev.lon, next.lat, next.lon);
+  gaps.push({
+    kind: "gap",
+    id: `gap-${prev.tst}`,
+    startTst: prev.tst,
+    endTst: next.tst,
+    durationS: next.tst - prev.tst,
+    fromLat: prev.lat,
+    fromLon: prev.lon,
+    toLat: next.lat,
+    toLon: next.lon,
+    movedM,
+  });
+}
+
+function buildOngoingGap(
+  last: RecorderLocation,
+  nowTst: number,
+  gaps: GapSegment[],
+): void {
+  gaps.push({
+    kind: "gap",
+    id: `gap-ongoing-${last.tst}`,
+    startTst: last.tst,
+    endTst: nowTst,
+    durationS: nowTst - last.tst,
+    fromLat: last.lat,
+    fromLon: last.lon,
+    toLat: last.lat,
+    toLon: last.lon,
+    movedM: 0,
+    ongoing: true,
+  });
+}
+
+function closeForSignalGap(
+  mode: SegmentMode,
+  prev: RecorderLocation,
+  stops: StopSegment[],
+  trips: TripSegment[],
+): void {
+  if (mode.kind === "trip") {
+    mode.data.points = trimPointsThrough(mode.data.points, prev.tst);
+    const t = finalizeTrip(mode.data, prev.tst);
+    if (t) trips.push(t);
+  } else {
+    mode.data.points = trimPointsThrough(mode.data.points, prev.tst);
+    const seg = finalizeStop(mode.data, prev.tst);
+    if (seg) stops.push(seg);
+  }
+}
+
 export function segmentFilteredPoints(
   points: RecorderLocation[],
+  options?: SegmentOptions,
 ): SegmentResult {
   const sorted = [...points].sort((a, b) => a.tst - b.tst);
   if (sorted.length === 0) {
-    return { stops: [], trips: [], signalGapIds: [] };
+    return { stops: [], trips: [], gaps: [] };
   }
 
   const stops: StopSegment[] = [];
   const trips: TripSegment[] = [];
-  const signalGapIds: string[] = [];
+  const gaps: GapSegment[] = [];
 
   let mode: SegmentMode = {
     kind: "stop",
@@ -132,8 +213,8 @@ export function segmentFilteredPoints(
   let outsideBuffer: RecorderLocation[] = [];
   let enterBuffer: RecorderLocation[] = [];
 
-  const emitStop = (pending: PendingStop) => {
-    const seg = finalizeStop(pending);
+  const emitStop = (pending: PendingStop, leaveTst?: number) => {
+    const seg = finalizeStop(pending, leaveTst);
     if (seg) stops.push(seg);
   };
 
@@ -142,13 +223,8 @@ export function segmentFilteredPoints(
   for (let i = 1; i < sorted.length; i++) {
     const loc = sorted[i];
     if (loc.tst - prev.tst >= SIGNAL_GAP_S) {
-      signalGapIds.push(`gap-${prev.tst}`);
-      if (mode.kind === "trip") {
-        const t = finalizeTrip(mode.data);
-        if (t) trips.push(t);
-      } else {
-        emitStop(mode.data);
-      }
+      closeForSignalGap(mode, prev, stops, trips);
+      buildGap(prev, loc, gaps);
       mode = {
         kind: "stop",
         data: {
@@ -186,7 +262,7 @@ export function segmentFilteredPoints(
             data: {
               points: [...enterBuffer],
               centroid: c,
-              arriveTst: enterBuffer[0].tst,
+              arriveTst: enterBuffer[0]!.tst,
             },
           };
           enterBuffer = [];
@@ -215,7 +291,7 @@ export function segmentFilteredPoints(
           kind: "trip",
           data: {
             points: tripPoints,
-            startTst: tripPoints[0].tst,
+            startTst: tripPoints[0]!.tst,
           },
         };
         outsideBuffer = [];
@@ -234,13 +310,25 @@ export function segmentFilteredPoints(
     emitStop(mode.data);
   }
 
-  return { stops, trips, signalGapIds };
+  const nowTst =
+    options?.nowTst ?? Math.floor(Date.now() / 1000);
+  const last = sorted[sorted.length - 1]!;
+  if (
+    options?.rangeIncludesNow &&
+    nowTst - last.tst >= SIGNAL_GAP_S &&
+    !gaps.some((g) => g.ongoing)
+  ) {
+    buildOngoingGap(last, nowTst, gaps);
+  }
+
+  return { stops, trips, gaps };
 }
 
 export function segmentLocations(
   locations: RecorderLocation[],
+  options?: SegmentOptions,
 ): SegmentResult {
-  return segmentFilteredPoints(filterLocations(locations));
+  return segmentFilteredPoints(filterLocations(locations), options);
 }
 
 /** Simplified [lon, lat] pairs for map polylines (no per-point markers). */

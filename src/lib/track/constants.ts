@@ -31,8 +31,8 @@ export const TELEPORT_CONFIRM_M = 60;
 /** Hotspot cluster radius (m). */
 export const HOTSPOT_RADIUS_M = 60;
 
-/** Long gap with no fixes — no straight-line travel drawn across (s). */
-export const SIGNAL_GAP_S = 60 * 60;
+/** Long gap with no fixes — above 60 min stationary heartbeat (s). */
+export const SIGNAL_GAP_S = 75 * 60;
 
 /** Douglas–Peucker tolerance for trip polylines (m). */
 export const TRIP_SIMPLIFY_TOLERANCE_M = 8;

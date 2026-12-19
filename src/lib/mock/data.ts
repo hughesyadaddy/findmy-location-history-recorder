@@ -237,6 +237,13 @@ function generateDayTrack(
       ),
     );
     tst += visit.dwell;
+    if (
+      dayOffset === 29 &&
+      personIndex === 0 &&
+      visit.anchor.label === "Home"
+    ) {
+      tst += 90 * 60;
+    }
   }
 
   if (abaDay) {
