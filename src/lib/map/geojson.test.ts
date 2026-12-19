@@ -360,6 +360,68 @@ describe("buildTripsGeoJson", () => {
     expect(coords[0]).toEqual([-122.329, 47.604]);
     expect(coords[0]).not.toEqual([-122.34, 47.6]);
   });
+
+  it("arcs sparse two-point trips and keeps stop anchors exact", () => {
+    const anchorStops: StopSegment[] = [
+      {
+        kind: "stop",
+        id: "a",
+        arriveTst: 100,
+        leaveTst: 500,
+        lat: 47.6,
+        lon: -122.34,
+      },
+      {
+        kind: "stop",
+        id: "b",
+        arriveTst: 900,
+        leaveTst: 5000,
+        lat: 47.605,
+        lon: -122.33,
+      },
+    ];
+    const sparseTrip: TripSegment = {
+      kind: "trip",
+      id: "sparse",
+      startTst: 500,
+      endTst: 900,
+      distanceM: 300,
+      pointTsts: [510, 880],
+    };
+    const pings: RecorderLocation[] = [
+      {
+        tst: 510,
+        lon: -122.3375,
+        lat: 47.60125,
+        username: "u",
+        device: "d",
+        topic: "t",
+      },
+      {
+        tst: 880,
+        lon: -122.3325,
+        lat: 47.60375,
+        username: "u",
+        device: "d",
+        topic: "t",
+      },
+    ];
+    const fc = buildTripsGeoJson(
+      [sparseTrip],
+      pings,
+      null,
+      anchorStops,
+      [],
+    );
+    const coords = fc.features[0]!.geometry.coordinates;
+    expect(coords.length).toBeGreaterThan(2);
+    expect(coords[0]).toEqual([-122.34, 47.6]);
+    expect(coords[coords.length - 1]).toEqual([-122.33, 47.605]);
+    const mid = coords[Math.floor(coords.length / 2)]!;
+    const chordMid = [-122.335, (47.6 + 47.605) / 2] as const;
+    const lateral = Math.hypot(mid[0] - chordMid[0], mid[1] - chordMid[1]);
+    expect(lateral).toBeGreaterThan(0.0005);
+  });
 });
 
 describe("buildGapsGeoJson", () => {

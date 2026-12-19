@@ -1,8 +1,12 @@
 import type { ExpressionSpecification } from "@maplibre/maplibre-gl-style-spec";
 import type { GeoJSON } from "geojson";
 import type { GeoJSONSource, Map as MapLibreMap } from "maplibre-gl";
+import { applyBasemapTone } from "@/lib/map/basemapTone";
 import { LAYER, SOURCE, TRIP_ARROW_IMAGE } from "@/lib/map/constants";
+import { MAP_LABEL_FONT, MAP_LABEL_FONT_BOLD } from "@/lib/map/fonts";
 import type { MapThemeColors } from "@/lib/map/mapColors";
+import { whenStyleReady } from "@/lib/map/mapStyleReady";
+import type { ResolvedMapTheme } from "@/lib/map/style";
 
 export type HistoryGeo = {
   hotspots: GeoJSON.FeatureCollection;
@@ -32,29 +36,54 @@ function thermalHeatmapColor(): ExpressionSpecification {
   ];
 }
 
-function ensureTripArrowImage(map: MapLibreMap): void {
-  if (map.hasImage(TRIP_ARROW_IMAGE)) return;
-  const size = 28;
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  ctx.clearRect(0, 0, size, size);
-  ctx.fillStyle = "#ffffff";
+function drawChevron(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  fill: string,
+  stroke: string,
+): void {
+  const cx = size / 2;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
   ctx.beginPath();
-  ctx.moveTo(size / 2, 3);
-  ctx.lineTo(size - 5, size - 9);
-  ctx.lineTo(size / 2, size - 13);
-  ctx.lineTo(5, size - 9);
+  ctx.moveTo(cx, 3);
+  ctx.lineTo(size - 4, size - 8);
+  ctx.lineTo(cx, size - 12);
+  ctx.lineTo(4, size - 8);
   ctx.closePath();
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 3.2;
+  ctx.stroke();
+  ctx.fillStyle = fill;
   ctx.fill();
-  const imageData = ctx.getImageData(0, 0, size, size);
-  map.addImage(TRIP_ARROW_IMAGE, imageData, { sdf: true });
 }
 
-function addHistoryLayers(map: MapLibreMap, colors: MapThemeColors): void {
-  ensureTripArrowImage(map);
+function ensureTripArrowImage(map: MapLibreMap, theme: ResolvedMapTheme): void {
+  if (map.hasImage(TRIP_ARROW_IMAGE)) return;
+  const size = 28;
+  const pixelRatio = 2;
+  const canvas = document.createElement("canvas");
+  canvas.width = size * pixelRatio;
+  canvas.height = size * pixelRatio;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.scale(pixelRatio, pixelRatio);
+  ctx.clearRect(0, 0, size, size);
+  if (theme === "light") {
+    drawChevron(ctx, size, "#FFFFFF", "#0F766E");
+  } else {
+    drawChevron(ctx, size, "#E0F2FE", "#0F172A");
+  }
+  const imageData = ctx.getImageData(0, 0, size * pixelRatio, size * pixelRatio);
+  map.addImage(TRIP_ARROW_IMAGE, imageData, { pixelRatio });
+}
+
+function addHistoryLayers(
+  map: MapLibreMap,
+  colors: MapThemeColors,
+  theme: ResolvedMapTheme,
+): void {
+  ensureTripArrowImage(map, theme);
 
   if (!map.getSource(SOURCE.hotspots)) {
     map.addSource(SOURCE.hotspots, {
@@ -165,24 +194,39 @@ function addHistoryLayers(map: MapLibreMap, colors: MapThemeColors): void {
       source: SOURCE.trips,
       layout: {
         "symbol-placement": "line",
-        "symbol-spacing": 55,
+        "symbol-spacing": 70,
         "icon-image": TRIP_ARROW_IMAGE,
         "icon-size": [
           "interpolate",
           ["linear"],
           ["get", "lineOpacity"],
           0.22,
-          0.22,
+          0.55,
+          0.38,
+          0.62,
+          0.92,
+          0.82,
           0.95,
-          0.36,
+          0.88,
         ],
         "icon-allow-overlap": true,
         "icon-ignore-placement": true,
         "icon-rotation-alignment": "map",
       },
       paint: {
-        "icon-color": colors.route,
-        "icon-opacity": ["coalesce", ["get", "lineOpacity"], 0.85],
+        "icon-opacity": [
+          "interpolate",
+          ["linear"],
+          ["get", "lineOpacity"],
+          0.22,
+          0.5,
+          0.38,
+          0.58,
+          0.92,
+          0.9,
+          0.95,
+          0.95,
+        ],
       },
     });
   }
@@ -212,7 +256,7 @@ function addHistoryLayers(map: MapLibreMap, colors: MapThemeColors): void {
         "symbol-placement": "line-center",
         "text-field": ["get", "gapLabel"],
         "text-size": 11,
-        "text-font": ["Open Sans Semibold", "Arial Unicode MS Bold"],
+        "text-font": [...MAP_LABEL_FONT_BOLD],
         "text-allow-overlap": false,
         "text-ignore-placement": false,
         "text-padding": 4,
@@ -297,7 +341,7 @@ function addHistoryLayers(map: MapLibreMap, colors: MapThemeColors): void {
       layout: {
         "text-field": ["get", "pillLabel"],
         "text-size": 11,
-        "text-font": ["Open Sans Semibold", "Arial Unicode MS Bold"],
+        "text-font": [...MAP_LABEL_FONT],
         "text-anchor": "top",
         "text-offset": [0, 1.1],
         "text-allow-overlap": false,
@@ -340,9 +384,6 @@ export function applyHistoryPaint(map: MapLibreMap, colors: MapThemeColors): voi
   if (map.getLayer(LAYER.tripsLine)) {
     map.setPaintProperty(LAYER.tripsLine, "line-color", colors.route);
   }
-  if (map.getLayer(LAYER.tripsArrows)) {
-    map.setPaintProperty(LAYER.tripsArrows, "icon-color", colors.route);
-  }
   if (map.getLayer(LAYER.gapsLine)) {
     map.setPaintProperty(LAYER.gapsLine, "line-color", colors.gapLine);
   }
@@ -376,9 +417,11 @@ export function syncHistoryGeoJson(
   map: MapLibreMap,
   data: HistoryGeo,
   colors: MapThemeColors,
+  theme: ResolvedMapTheme,
 ): void {
   const run = () => {
-    addHistoryLayers(map, colors);
+    applyBasemapTone(map, theme);
+    addHistoryLayers(map, colors, theme);
     applyHistoryPaint(map, colors);
     const h = map.getSource(SOURCE.hotspots) as GeoJSONSource | undefined;
     const t = map.getSource(SOURCE.trips) as GeoJSONSource | undefined;
@@ -391,8 +434,7 @@ export function syncHistoryGeoJson(
     g?.setData(data.gaps);
     b?.setData(data.breadcrumbs);
   };
-  if (map.isStyleLoaded()) run();
-  else map.once("styledata", run);
+  whenStyleReady(map, run);
 }
 
 export function clearHistoryGeoJson(map: MapLibreMap): void {
