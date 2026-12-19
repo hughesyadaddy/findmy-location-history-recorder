@@ -109,8 +109,8 @@ describe("stopBubbleRadiusFromDwell", () => {
     const short = stopBubbleRadiusFromDwell(300);
     const long = stopBubbleRadiusFromDwell(8 * 3600);
     expect(long).toBeGreaterThan(short);
-    expect(short).toBeGreaterThanOrEqual(10);
-    expect(long).toBeLessThanOrEqual(34);
+    expect(short).toBeGreaterThanOrEqual(8);
+    expect(long).toBeLessThanOrEqual(11);
   });
 });
 

@@ -13,8 +13,8 @@ export { C2_SKY as TRIP_LINE_COLOR };
 const MIN_HEAT = 0.15;
 const MAX_HEAT = 1;
 
-const MIN_BUBBLE_PX = 10;
-const MAX_BUBBLE_PX = 34;
+const MIN_BUBBLE_PX = 8;
+const MAX_BUBBLE_PX = 11;
 const MIN_DWELL_S = 120;
 
 export type LngLatBoundsLike = [[number, number], [number, number]];
@@ -45,6 +45,18 @@ export function dwellSeconds(stop: StopSegment): number {
   return Math.max(0, stop.leaveTst - stop.arriveTst);
 }
 
+export function heatWeightFromHotspot(
+  hotspot: HotspotCluster,
+  maxVisits: number,
+): number {
+  const visitT = Math.min(1, hotspot.visitCount / Math.max(1, maxVisits));
+  const dwellT = Math.min(
+    1,
+    Math.log10(hotspot.totalDwellS / 3600 + 1) / 2,
+  );
+  return 0.18 + visitT * 0.62 + dwellT * 0.2;
+}
+
 export function buildHotspotsGeoJson(
   hotspots: HotspotCluster[],
 ): GeoJSON.FeatureCollection<GeoJSON.Point> {
@@ -54,8 +66,10 @@ export function buildHotspotsGeoJson(
     properties: {
       id: h.id,
       heatIntensity: heatIntensityFromVisits(h.visitCount, maxVisits),
+      heatWeight: heatWeightFromHotspot(h, maxVisits),
       visitDays: Math.min(30, h.visitCount),
       visitCount: h.visitCount,
+      totalDwellS: h.totalDwellS,
       label: h.label ?? "",
     },
     geometry: {
@@ -154,6 +168,24 @@ export function tripGeoJsonHasOnlyLineFeatures(
   return collection.features.every(
     (f) => f.geometry.type === "LineString" && f.geometry.coordinates.length >= 2,
   );
+}
+
+export function buildBreadcrumbsGeoJson(
+  locations: RecorderLocation[],
+): GeoJSON.FeatureCollection<GeoJSON.Point> {
+  const features: GeoJSON.Feature<GeoJSON.Point>[] = locations.map((p) => ({
+    type: "Feature",
+    properties: {
+      tst: p.tst,
+      acc: p.acc ?? null,
+      id: `bc-${p.tst}`,
+    },
+    geometry: {
+      type: "Point",
+      coordinates: [p.lon, p.lat],
+    },
+  }));
+  return { type: "FeatureCollection", features };
 }
 
 const GAP_DRAW_MIN_M = 50;

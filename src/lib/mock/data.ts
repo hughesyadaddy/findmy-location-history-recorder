@@ -1,5 +1,6 @@
 import type { RecorderLocation } from "@/types/contracts";
 import { DEVICE_NAME } from "@/lib/config";
+import { mockIllustratedFace } from "@/lib/mock/avatarIllustrations";
 
 /** Seattle-ish hub for deterministic mock geography. */
 export const MOCK_CENTER = { lat: 47.6062, lon: -122.3321 };
@@ -322,10 +323,13 @@ function buildPerson(i: number): MockPersonRecord {
   const past = history30d.filter((p) => p.tst <= now);
   const lastPoint = past[past.length - 1];
   const staleSec = 90 + (i % 8) * 30;
+  const face =
+    i < 6 ? mockIllustratedFace(i) : undefined;
   const last: RecorderLocation = lastPoint
     ? {
         ...lastPoint,
         name: displayName,
+        face,
         tst: Math.min(lastPoint.tst, now - staleSec),
         isotst: new Date((now - staleSec) * 1000).toISOString(),
       }
@@ -338,6 +342,7 @@ function buildPerson(i: number): MockPersonRecord {
         anchors.home.lon,
         "1420 Pine St, Seattle",
       );
+  if (face) last.face = face;
 
   return { user, device, displayName, last, history30d };
 }

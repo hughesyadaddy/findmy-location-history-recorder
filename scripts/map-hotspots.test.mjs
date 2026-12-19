@@ -35,14 +35,16 @@ const debug = await page.evaluate(() => {
     tripLineColor: d.tripLineColor,
     hasHotspotLayer: d.hasHotspotLayer(),
     hasTripLineLayer: d.hasTripLineLayer(),
-    hasIntermediateRouteDots: d.hasIntermediateRouteDots(),
+    hasBreadcrumbLayer: d.hasBreadcrumbLayer(),
+    hasHeatmapLayer: d.hasHeatmapLayer(),
   };
 });
 assert.ok(debug, "map debug hook present in mock mode");
 assert.equal(debug.tripLineColor, "#5B9BFF", "sky travel line color");
-assert.ok(debug.hasHotspotLayer, "hotspot glow layer present");
+assert.ok(debug.hasHotspotLayer, "hotspot heatmap layer present");
+assert.ok(debug.hasHeatmapLayer, "heatmap layer present");
 assert.ok(debug.hasTripLineLayer, "trip line layer present");
-assert.equal(debug.hasIntermediateRouteDots, false, "no intermediate route dots");
+assert.equal(debug.hasBreadcrumbLayer, true, "breadcrumb dots along track");
 
 console.log("map-hotspots test passed");
 await browser.close();

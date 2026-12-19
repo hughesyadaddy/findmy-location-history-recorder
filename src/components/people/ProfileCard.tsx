@@ -7,11 +7,14 @@ import {
   formatDurationSeconds,
   formatRelativeTime,
 } from "@/components/ui/avatarUtils";
-import type { ProfileCardProps } from "@/types/contracts";
+import { InlinePlaceName } from "@/components/history/InlinePlaceName";
+import type { ProfileCardProps, StopSegment } from "@/types/contracts";
 
 export type ProfileCardExtras = ProfileCardProps & {
   hotspotCount?: number;
   onRecenter?: () => void;
+  renameStop?: StopSegment | null;
+  onRenamePlace?: (stop: StopSegment, name: string) => void | Promise<void>;
 };
 
 export function ProfileCard({
@@ -21,13 +24,16 @@ export function ProfileCard({
   onClose,
   hotspotCount,
   onRecenter,
+  renameStop,
+  onRenamePlace,
 }: ProfileCardExtras) {
-  const placeLine =
+  const resolvedPlace =
     place?.name?.trim() ||
     place?.address?.trim() ||
     person.last?.addr ||
-    person.last?.locality ||
-    "Unknown place";
+    person.last?.locality;
+  const placeLine = resolvedPlace || "Unknown place";
+  const placeUnknown = !resolvedPlace;
 
   return (
     <div className="c2-card m-3 !rounded-[30px] !p-4">
@@ -68,7 +74,16 @@ export function ProfileCard({
           <p className="text-sm text-[var(--c2-muted)]">
             {formatRelativeTime(person.last?.tst)}
           </p>
-          <p className="truncate text-xs text-[var(--c2-lead)]">{placeLine}</p>
+          {renameStop && onRenamePlace ? (
+            <InlinePlaceName
+              className="w-full"
+              title={placeLine}
+              isUnknown={placeUnknown}
+              onSave={(name) => onRenamePlace(renameStop, name)}
+            />
+          ) : (
+            <p className="truncate text-xs text-[var(--c2-lead)]">{placeLine}</p>
+          )}
         </div>
       </div>
 

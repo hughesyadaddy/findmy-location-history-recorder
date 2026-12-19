@@ -15,6 +15,7 @@ import type {
   StopSegment,
   TripSegment,
 } from "@/types/contracts";
+import { InlinePlaceName } from "@/components/history/InlinePlaceName";
 import { hotspotForStop } from "./geoMatch";
 
 type TimelineRow =
@@ -24,6 +25,7 @@ type TimelineRow =
 
 export type HistoryTimelineExtras = HistoryTimelineProps & {
   onFixStop?: (stop: StopSegment) => void;
+  onRenameStop?: (stop: StopSegment, name: string) => void | Promise<void>;
 };
 
 function formatSince(tst: number): string {
@@ -39,6 +41,7 @@ export function HistoryTimeline({
   selectedId,
   onSelect,
   onFixStop,
+  onRenameStop,
   loading = false,
   placesLoading = false,
 }: HistoryTimelineExtras) {
@@ -184,10 +187,10 @@ export function HistoryTimeline({
         const selected = selectedId === stop.id;
         const hotspot = hotspotForStop(stop.lat, stop.lon, analysis.hotspots);
         const dwell = Math.max(0, stop.leaveTst - stop.arriveTst);
+        const resolvedName = place?.name?.trim() || stop.placeLabel?.trim();
         const title =
-          place?.name?.trim() ||
-          stop.placeLabel?.trim() ||
-          (placesLoading ? "Locating…" : "Unknown place");
+          resolvedName || (placesLoading ? "Locating…" : "Unknown place");
+        const isUnknown = !resolvedName && !placesLoading;
 
         return (
           <li key={stop.id} className="relative">
@@ -213,7 +216,18 @@ export function HistoryTimeline({
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
-                    <p className="c2-display text-sm text-[var(--c2-paper)]">{title}</p>
+                    {onRenameStop ? (
+                      <InlinePlaceName
+                        title={title}
+                        isUnknown={isUnknown}
+                        disabled={placesLoading || title === "Locating…"}
+                        onSave={(name) => onRenameStop(stop, name)}
+                      />
+                    ) : (
+                      <p className="c2-display text-sm text-[var(--c2-paper)]">
+                        {title}
+                      </p>
+                    )}
                     {place ? (
                       <div className="mt-1">
                         <CategoryPill

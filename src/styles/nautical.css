@@ -259,3 +259,13 @@ html[data-theme="dark"] .fmt-category-pill {
 html[data-theme="dark"] .fmt-category-pill-icon {
   color: var(--c2-sea-glass);
 }
+
+.maplibregl-popup.fmt-crumb-popup .maplibregl-popup-content {
+  padding: 0.35rem 0.55rem;
+  font-size: 11px;
+  border-radius: 8px;
+  background: var(--c2-panel-strong);
+  color: var(--c2-paper);
+  border: 1px solid var(--c2-border);
+  box-shadow: 0 6px 18px rgb(11 26 48 / 0.18);
+}

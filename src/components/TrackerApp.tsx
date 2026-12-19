@@ -23,7 +23,9 @@ import {
 } from "@/lib/api/client";
 import {
   buildStopPlaceKey,
+  categoryLabelFor,
   deletePlaceOverride,
+  patchCachedStopsWithinRadius,
   resolveStopPlaces,
   savePlaceOverride,
 } from "@/lib/api/places";
@@ -38,6 +40,7 @@ import {
 } from "@/lib/api/recorder";
 import { DEVICE_NAME, isMockEnabled, POLL_INTERVAL_MS } from "@/lib/config";
 import type { LiveConnectionStatus } from "@/lib/live/websocket";
+import { mergeLiveLocations } from "@/lib/live/locationMerge";
 import { createLiveUpdates } from "@/lib/live/websocket";
 import { resetMockProvider } from "@/lib/mock/provider";
 import { filterPeople } from "@/lib/search/peopleSearch";
@@ -181,6 +184,10 @@ export function TrackerApp() {
   const sheetRef = useRef<BottomSheetHandle | null>(null);
   const lastLiveAtRef = useRef(0);
   const historyPersonRef = useRef<string | null>(null);
+  const thirtyDayLocationsRef = useRef<RecorderLocation[]>([]);
+  const urlStateRef = useRef(urlState);
+  const selectedKeyRef = useRef<string | null>(null);
+  const historyReadyRef = useRef(false);
 
   const hudInsets = useHudInsets({
     header: headerRef,
@@ -192,6 +199,19 @@ export function TrackerApp() {
   const selectedKey = urlState.personId;
   const historyOpen = Boolean(selectedKey);
   const authUrls = useMemo(() => getAuthUrls(), []);
+
+  useEffect(() => {
+    urlStateRef.current = urlState;
+  }, [urlState]);
+
+  useEffect(() => {
+    selectedKeyRef.current = selectedKey;
+  }, [selectedKey]);
+
+  useEffect(() => {
+    historyReadyRef.current =
+      Boolean(selectedKey) && historyReady && Boolean(analysis);
+  }, [analysis, historyReady, selectedKey]);
 
   const selectedPerson = useMemo(
     () => people.find((p) => p.key === selectedKey) ?? null,
@@ -329,6 +349,47 @@ export function TrackerApp() {
         lastLiveAtRef.current = Date.now();
         setConnectionStatus("live");
         setPeople((prev) => mergeLastIntoPeople(prev, locs));
+
+        const key = selectedKeyRef.current;
+        if (
+          !key ||
+          historyPersonRef.current !== key ||
+          !historyReadyRef.current
+        ) {
+          return;
+        }
+        const rangeWindow = resolveDateRange({
+          preset: urlStateRef.current.range,
+          from: urlStateRef.current.from,
+          to: urlStateRef.current.to,
+        });
+        const nowTst = Math.floor(Date.now() / 1000);
+        if (rangeWindow.toTst < nowTst - 120) return;
+        const { user, device } = parseDeviceKey(key);
+        const patch = locs.filter(
+          (l) => l.username === user && l.device === device,
+        );
+        if (!patch.length) return;
+
+        setHistoryLocations((prev) => {
+          const merged = mergeLiveLocations(prev, patch, user, device);
+          thirtyDayLocationsRef.current = mergeLiveLocations(
+            thirtyDayLocationsRef.current,
+            patch,
+            user,
+            device,
+          );
+          const nextAnalysis = analyzeTrack(
+            merged,
+            thirtyDayLocationsRef.current,
+            {
+              nowTst,
+              rangeIncludesNow: true,
+            },
+          );
+          setAnalysis(nextAnalysis);
+          return merged;
+        });
       },
       {
         mock: isMockEnabled(),
@@ -403,6 +464,7 @@ export function TrackerApp() {
           rangeIncludesNow,
         });
         setHistoryLocations(active);
+        thirtyDayLocationsRef.current = thirtyDay;
         setAnalysis(nextAnalysis);
 
         setPlacesResolving(true);
@@ -447,13 +509,13 @@ export function TrackerApp() {
   }, [analysis, urlState.selectedId]);
 
   useEffect(() => {
-    if (!urlState.selectedId || !analysis) return;
+    if (!urlState.selectedId || !analysis || !historyReady) return;
     const valid =
       analysis.stops.some((s) => s.id === urlState.selectedId) ||
       analysis.trips.some((t) => t.id === urlState.selectedId) ||
       analysis.gaps.some((g) => g.id === urlState.selectedId);
     if (!valid) patchUrl({ selectedId: null }, "replace");
-  }, [analysis, patchUrl, urlState.selectedId]);
+  }, [analysis, historyReady, patchUrl, urlState.selectedId]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- panel enter animation tick
@@ -461,6 +523,45 @@ export function TrackerApp() {
     const id = requestAnimationFrame(() => setPanelPhase("active"));
     return () => cancelAnimationFrame(id);
   }, [historyOpen, selectedKey, urlState.selectedId]);
+
+  const handleQuickRename = useCallback(
+    async (stop: StopSegment, name: string) => {
+      if (!selectedKey || !analysis) return;
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const { user } = parseDeviceKey(selectedKey);
+      const existing = stopPlaces[stop.id];
+      const category = existing?.category ?? "place";
+      const optimistic: StopPlaceResult = {
+        name: trimmed,
+        category,
+        categoryLabel: categoryLabelFor(category),
+        address: existing?.address ?? null,
+        nearby: existing?.nearby ?? [],
+        source: "override",
+        confidence: "high",
+      };
+      const radiusM = 60;
+      const patches = patchCachedStopsWithinRadius(
+        user,
+        stop.lat,
+        stop.lon,
+        optimistic,
+        analysis.stops,
+        radiusM,
+      );
+      setStopPlaces((prev) => ({ ...prev, ...patches }));
+      await savePlaceOverride({
+        user,
+        lat: stop.lat,
+        lon: stop.lon,
+        radiusM,
+        name: trimmed,
+        category,
+      });
+    },
+    [analysis, selectedKey, stopPlaces],
+  );
 
   const handleSaveOverride = useCallback(
     async (req: Parameters<typeof savePlaceOverride>[0]) => {
@@ -525,6 +626,11 @@ export function TrackerApp() {
   const fixInitial =
     fixStop && stopPlaces[fixStop.id] ? stopPlaces[fixStop.id]! : null;
 
+  const renameStopForProfile = useMemo(() => {
+    if (!analysis || !urlState.selectedId) return null;
+    return analysis.stops.find((s) => s.id === urlState.selectedId) ?? null;
+  }, [analysis, urlState.selectedId]);
+
   const showPersonSkeleton =
     Boolean(selectedKey) &&
     (!rosterReady || (historyOpen && (!analysis || !historyReady)));
@@ -544,6 +650,8 @@ export function TrackerApp() {
           hotspotCount={analysis.hotspots.length}
           onClose={clearPerson}
           onRecenter={() => mapRef.current?.fitAll()}
+          renameStop={renameStopForProfile}
+          onRenamePlace={handleQuickRename}
         />
         <DateRangeControl value={urlState} onChange={onDateRangeChange} />
         <HistoryTimeline
@@ -552,6 +660,7 @@ export function TrackerApp() {
           selectedId={urlState.selectedId}
           onSelect={onTimelineSelect}
           onFixStop={setFixStop}
+          onRenameStop={handleQuickRename}
           loading={historyFetching}
           placesLoading={placesResolving}
         />

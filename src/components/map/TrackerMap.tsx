@@ -12,11 +12,9 @@ import type {
 } from "@/types/contracts";
 import { detectMockMode, isMockEnabled } from "@/lib/config";
 import { createMap } from "@/lib/map/createMap";
+import { LAYER } from "@/lib/map/constants";
 import {
-  FORBIDDEN_ROUTE_DOT_LAYERS,
-  LAYER,
-} from "@/lib/map/constants";
-import {
+  buildBreadcrumbsGeoJson,
   buildGapsGeoJson,
   buildHotspotsGeoJson,
   buildStopsGeoJson,
@@ -24,6 +22,7 @@ import {
   computeAnalysisBounds,
   gapBounds,
 } from "@/lib/map/geojson";
+import { faceDataUrl } from "@/components/ui/avatarUtils";
 import { mapFitPadding } from "@/lib/map/fitPadding";
 import {
   clearHistoryGeoJson,
@@ -99,7 +98,8 @@ export type FmtMapDebug = {
   getLayerIds: () => string[];
   hasHotspotLayer: () => boolean;
   hasTripLineLayer: () => boolean;
-  hasIntermediateRouteDots: () => boolean;
+  hasBreadcrumbLayer: () => boolean;
+  hasHeatmapLayer: () => boolean;
   getSources: () => string[];
 };
 
@@ -345,12 +345,10 @@ export function TrackerMap({
       const debug: FmtMapDebug = {
         tripLineColor: mapColors.route,
         getLayerIds: () => map.getStyle().layers?.map((l) => l.id) ?? [],
-        hasHotspotLayer: () => Boolean(map.getLayer(LAYER.hotspotsGlow)),
+        hasHotspotLayer: () => Boolean(map.getLayer(LAYER.hotspotsHeatmap)),
+        hasHeatmapLayer: () => Boolean(map.getLayer(LAYER.hotspotsHeatmap)),
         hasTripLineLayer: () => Boolean(map.getLayer(LAYER.tripsLine)),
-        hasIntermediateRouteDots: () => {
-          const ids = debug.getLayerIds();
-          return FORBIDDEN_ROUTE_DOT_LAYERS.some((id) => ids.includes(id));
-        },
+        hasBreadcrumbLayer: () => Boolean(map.getLayer(LAYER.breadcrumbs)),
         getSources: () => Object.keys(map.getStyle().sources ?? {}),
       };
       window.__FMT_MAP_DEBUG__ = debug;
@@ -424,7 +422,12 @@ export function TrackerMap({
         selectedTimelineId,
         mapColors.gapLine,
       );
-      syncHistoryGeoJson(map, { hotspots, stops, trips, gaps }, mapColors);
+      const breadcrumbs = buildBreadcrumbsGeoJson(historyLocations);
+      syncHistoryGeoJson(
+        map,
+        { hotspots, stops, trips, gaps, breadcrumbs },
+        mapColors,
+      );
       installDebugHook(map);
     }, [
       analysis,
@@ -546,26 +549,89 @@ export function TrackerMap({
         map.getCanvas().style.cursor = "";
       };
 
+      const popup = new maplibregl.Popup({
+        closeButton: false,
+        closeOnClick: false,
+        className: "fmt-crumb-popup",
+        offset: 8,
+      });
+
+      const crumbTip = (tst: number, acc: number | null) => {
+        const time = new Date(tst * 1000).toLocaleString([], {
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+        });
+        const accLine =
+          acc != null && Number.isFinite(acc)
+            ? ` · ±${Math.round(acc)}m`
+            : "";
+        return `${time}${accLine}`;
+      };
+
+      const onCrumbEnter = (e: maplibregl.MapLayerMouseEvent) => {
+        const feat = e.features?.[0];
+        const tst = Number(feat?.properties?.tst);
+        if (!Number.isFinite(tst)) return;
+        const acc = feat?.properties?.acc;
+        const accNum =
+          acc === null || acc === undefined ? null : Number(acc);
+        popup
+          .setLngLat(e.lngLat)
+          .setHTML(
+            `<span class="fmt-crumb-tip">${crumbTip(tst, accNum)}</span>`,
+          )
+          .addTo(map);
+        map.getCanvas().style.cursor = "pointer";
+      };
+      const onCrumbLeave = () => {
+        popup.remove();
+        map.getCanvas().style.cursor = "";
+      };
+      const onCrumbClick = (e: maplibregl.MapLayerMouseEvent) => {
+        const feat = e.features?.[0];
+        const tst = Number(feat?.properties?.tst);
+        if (!Number.isFinite(tst)) return;
+        e.preventDefault();
+        popup
+          .setLngLat(e.lngLat)
+          .setHTML(
+            `<span class="fmt-crumb-tip">${crumbTip(
+              tst,
+              Number(feat?.properties?.acc) || null,
+            )}</span>`,
+          )
+          .addTo(map);
+      };
+
       map.on("click", LAYER.stopsBubble, onStopClick);
       map.on("click", LAYER.tripsLine, onTripClick);
       map.on("click", LAYER.gapsLine, onGapClick);
+      map.on("click", LAYER.breadcrumbs, onCrumbClick);
       map.on("mouseenter", LAYER.stopsBubble, onEnter);
       map.on("mouseleave", LAYER.stopsBubble, onLeave);
       map.on("mouseenter", LAYER.tripsLine, onEnter);
       map.on("mouseleave", LAYER.tripsLine, onLeave);
       map.on("mouseenter", LAYER.gapsLine, onEnter);
       map.on("mouseleave", LAYER.gapsLine, onLeave);
+      map.on("mouseenter", LAYER.breadcrumbs, onCrumbEnter);
+      map.on("mouseleave", LAYER.breadcrumbs, onCrumbLeave);
 
       return () => {
+        popup.remove();
         map.off("click", LAYER.stopsBubble, onStopClick);
         map.off("click", LAYER.tripsLine, onTripClick);
         map.off("click", LAYER.gapsLine, onGapClick);
+        map.off("click", LAYER.breadcrumbs, onCrumbClick);
         map.off("mouseenter", LAYER.stopsBubble, onEnter);
         map.off("mouseleave", LAYER.stopsBubble, onLeave);
         map.off("mouseenter", LAYER.tripsLine, onEnter);
         map.off("mouseleave", LAYER.tripsLine, onLeave);
         map.off("mouseenter", LAYER.gapsLine, onEnter);
         map.off("mouseleave", LAYER.gapsLine, onLeave);
+        map.off("mouseenter", LAYER.breadcrumbs, onCrumbEnter);
+        map.off("mouseleave", LAYER.breadcrumbs, onCrumbLeave);
       };
     }, [analysis, historyMode, mapReady]);
 
@@ -576,7 +642,12 @@ export function TrackerMap({
       const onMapClick = (e: maplibregl.MapMouseEvent) => {
         if (performance.now() - historyFeatureClickAtRef.current < 400) return;
         const feats = map.queryRenderedFeatures(e.point, {
-          layers: [LAYER.stopsBubble, LAYER.tripsLine, LAYER.gapsLine],
+          layers: [
+            LAYER.stopsBubble,
+            LAYER.tripsLine,
+            LAYER.gapsLine,
+            LAYER.breadcrumbs,
+          ],
         });
         if (feats.length) return;
         if (mobileLayoutRef.current) {
@@ -641,18 +712,17 @@ export function TrackerMap({
         el.dataset.testid = "tracker-person-marker";
         const pin = document.createElement("div");
         pin.style.cssText = [
-          "width:36px;height:36px;border-radius:9999px;display:flex;align-items:center;justify-content:center;",
+          "width:32px;height:32px;border-radius:9999px;display:flex;align-items:center;justify-content:center;",
           "border:2px solid;",
           "box-shadow:0 4px 14px rgba(0,0,0,0.35);position:relative;",
         ].join("");
-        if (loc.face) {
+        const faceSrc = faceDataUrl(loc.face);
+        if (faceSrc) {
           const img = document.createElement("img");
-          img.src = loc.face.startsWith("data:")
-            ? loc.face
-            : `data:image/jpeg;base64,${loc.face}`;
+          img.src = faceSrc;
           img.alt = "";
           img.style.cssText =
-            "width:30px;height:30px;border-radius:9999px;object-fit:cover;";
+            "width:28px;height:28px;border-radius:9999px;object-fit:cover;";
           pin.appendChild(img);
         } else {
           const span = document.createElement("span");
@@ -673,10 +743,10 @@ export function TrackerMap({
         el.dataset.testid = "tracker-cluster-marker";
         const cluster = document.createElement("div");
         cluster.style.cssText = [
-          "min-width:40px;height:40px;padding:0 10px;border-radius:9999px;",
+          "min-width:28px;height:28px;padding:0 8px;border-radius:9999px;",
           "display:flex;align-items:center;justify-content:center;",
           `background:linear-gradient(145deg, ${mapColors.seaGlass}, ${mapColors.seaGlass});`,
-          `color:${mapColors.abyss};font:800 13px system-ui;`,
+          `color:${mapColors.abyss};font:800 12px system-ui;`,
           "box-shadow:0 4px 16px rgba(43,212,200,0.35);",
         ].join("");
         cluster.textContent = String(count);
