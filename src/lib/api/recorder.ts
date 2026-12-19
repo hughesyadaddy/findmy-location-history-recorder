@@ -62,17 +62,27 @@ export type FetchLastOptions = {
   device?: string;
 };
 
-/** POST /api/0/last — latest fix per device (defaults `device=findmy`). */
+/**
+ * POST /api/0/last — latest fix per device.
+ *
+ * OwnTracks Recorder returns `[]` when `device` is posted without `user`, so
+ * omit both fields for roster-wide fetches and filter by `device` client-side.
+ */
 export async function fetchLastLocations(
   opts: FetchLastOptions = {},
 ): Promise<RecorderLocation[]> {
   if (mockModeEnabled()) return mockFetchLastLocations(opts);
-  const fields: Record<string, string> = {
-    device: opts.device ?? DEVICE_NAME,
-  };
-  if (opts.user) fields.user = opts.user;
+  const targetDevice = opts.device ?? DEVICE_NAME;
+  const fields: Record<string, string> = {};
+  if (opts.user) {
+    fields.user = opts.user;
+    fields.device = targetDevice;
+  }
   const data = await apiPostForm<unknown>("/api/0/last", fields);
-  return parseLocationsResponse(data);
+  const locations = parseLocationsResponse(data);
+  return opts.user
+    ? locations
+    : locations.filter((loc) => loc.device === targetDevice);
 }
 
 export type FetchLocationsParams = {
