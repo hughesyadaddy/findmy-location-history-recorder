@@ -60,13 +60,13 @@ export function DateRangeControl({ value, onChange }: DateRangeControlProps) {
 
   return (
     <div ref={wrapRef} className="relative px-3 py-2">
-      <div className="c2-segmented flex w-full flex-wrap justify-center gap-0.5">
+      <div className="c2-segmented flex w-full flex-nowrap justify-center gap-0.5 overflow-x-auto">
         {PRESETS.map((p) => (
           <button
             key={p.id}
             type="button"
             aria-pressed={value.range === p.id}
-            className="!text-base sm:!text-xs"
+            className="shrink-0 whitespace-nowrap !px-2 !text-xs sm:!px-2.5"
             onClick={() => pickPreset(p.id)}
           >
             {p.label}

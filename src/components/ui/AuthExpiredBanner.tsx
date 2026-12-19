@@ -15,7 +15,7 @@ export function AuthExpiredBanner({ auth }: AuthExpiredBannerProps) {
 
   return (
     <div
-      className="c2-card pointer-events-auto mx-3 mt-3 flex flex-wrap items-center justify-between gap-3 border-[rgb(255_185_56/0.35)] bg-[linear-gradient(180deg,rgb(21_59_103/0.55),rgb(6_16_31/0.45))]"
+      className="c2-card pointer-events-auto relative z-[1100] mx-3 mt-3 flex flex-wrap items-center justify-between gap-3 border-[rgb(255_185_56/0.35)] bg-[linear-gradient(180deg,rgb(21_59_103/0.55),rgb(6_16_31/0.45))]"
       role="status"
       data-auth-expired-banner
     >

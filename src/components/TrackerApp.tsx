@@ -506,6 +506,7 @@ export function TrackerApp() {
         onSearchActiveIndexChange={setSearchActiveIndex}
         connectionStatus={connectionStatus}
         logoutUrl={authUrls.logoutUrl}
+        onGoOverview={clearPerson}
       />
 
       <div className="absolute inset-0 z-0">
@@ -533,7 +534,7 @@ export function TrackerApp() {
         />
       </div>
 
-      <div className="pointer-events-none absolute inset-0 z-10">
+      <div className="pointer-events-none absolute inset-0 z-[1000]">
         {isMobile ? (
           <BottomSheet
             ref={sheetRef}

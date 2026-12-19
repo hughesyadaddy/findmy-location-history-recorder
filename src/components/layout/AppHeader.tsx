@@ -1,7 +1,8 @@
 "use client";
 
 import clsx from "clsx";
-import { Compass, Radio } from "lucide-react";
+import { Radio } from "lucide-react";
+import { apiUrl } from "@/lib/config";
 import {
   useCallback,
   useEffect,
@@ -24,6 +25,7 @@ export type AppHeaderSearchProps = AppHeaderProps & {
   onSearchActiveIndexChange?: (index: number) => void;
   connectionStatus?: "live" | "polling" | "stale";
   logoutUrl?: string;
+  onGoOverview?: () => void;
 };
 
 export function AppHeader({
@@ -37,6 +39,7 @@ export function AppHeader({
   onSearchActiveIndexChange,
   connectionStatus = "polling",
   logoutUrl = "/auth/logout",
+  onGoOverview,
 }: AppHeaderSearchProps) {
   const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -100,11 +103,21 @@ export function AppHeader({
         : "bg-[rgb(91_155_255/0.18)] text-[var(--c2-sky)]";
 
   return (
-    <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex justify-center px-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+    <header className="pointer-events-none fixed inset-x-0 top-0 z-[1000] flex justify-center px-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
       <div className="c2-glass-nav pointer-events-auto w-full max-w-3xl flex-wrap">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--c2-border)] bg-[rgb(43_212_200/0.12)]">
-          <Compass className="h-5 w-5 text-[var(--c2-sea-glass)]" aria-hidden />
-        </div>
+        <button
+          type="button"
+          className="shrink-0 rounded-full border-0 bg-transparent p-0"
+          aria-label="Find My Tracker overview"
+          onClick={() => onGoOverview?.()}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={apiUrl("/logo-mark.png")}
+            alt="Find My Tracker"
+            className="h-8 w-8 shrink-0 rounded-full object-cover"
+          />
+        </button>
 
         <div className="relative min-w-[10rem] flex-1">
           <label className="sr-only" htmlFor={`${listId}-search`}>

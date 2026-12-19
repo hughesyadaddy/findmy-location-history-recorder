@@ -25,8 +25,12 @@ export const metadata: Metadata = {
     "Sea Trials C2 nautical live map and location history for shared Find My contacts",
   manifest: `${basePath}/manifest.webmanifest`,
   icons: {
-    icon: `${basePath}/icons/icon-192.png`,
-    apple: `${basePath}/icons/icon-192.png`,
+    icon: [
+      { url: `${basePath}/favicon.ico` },
+      { url: `${basePath}/favicon-32x32.png`, sizes: "32x32", type: "image/png" },
+      { url: `${basePath}/favicon-16x16.png`, sizes: "16x16", type: "image/png" },
+    ],
+    apple: `${basePath}/apple-touch-icon.png`,
   },
   appleWebApp: {
     capable: true,

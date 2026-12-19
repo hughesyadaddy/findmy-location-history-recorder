@@ -152,6 +152,14 @@
   touch-action: none;
 }
 
+@media (max-width: 767px) {
+  .maplibregl-ctrl-zoom-in,
+  .maplibregl-ctrl-zoom-out,
+  .leaflet-control-zoom {
+    display: none !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .c2-segmented button {
     transition: none;

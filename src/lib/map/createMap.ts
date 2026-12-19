@@ -71,7 +71,7 @@ export function createMap(
 
         map.addControl(
           new maplibregl.NavigationControl({ showCompass: false }),
-          "top-right",
+          "bottom-right",
         );
 
         let settled = false;

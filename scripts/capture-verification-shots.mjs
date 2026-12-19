@@ -22,10 +22,8 @@ await waitForMap(desktopPage);
 await desktopPage.getByRole("listbox", { name: "People" }).getByRole("option").first().click();
 await desktopPage.waitForSelector('[data-history-ready="true"]', { timeout: 60_000 });
 await desktopPage.waitForTimeout(2500);
-await desktopPage.screenshot({
-  path: path.join(shotDir, "desktop-person-history-map.png"),
-  fullPage: false,
-});
+const desktopShot = path.join(shotDir, "desktop-person-history-map.png");
+await desktopPage.screenshot({ path: desktopShot, fullPage: false });
 
 const mobile = await browser.newContext({
   viewport: { width: 390, height: 844 },
@@ -42,11 +40,18 @@ await mobilePage.reload({ waitUntil: "load" });
 await waitForMap(mobilePage);
 await mobilePage.waitForSelector('[data-history-ready="true"]', { timeout: 60_000 });
 await mobilePage.waitForTimeout(1500);
-await mobilePage.screenshot({
-  path: path.join(shotDir, "mobile-bottom-sheet-person.png"),
-  fullPage: false,
-});
+const mobileShot = path.join(shotDir, "mobile-bottom-sheet-person.png");
+await mobilePage.screenshot({ path: mobileShot, fullPage: false });
 
-console.log("wrote verification screenshots to docs/screenshots/");
+const artifactsDir = "/opt/cursor/artifacts";
+await mkdir(artifactsDir, { recursive: true });
+await import("node:fs/promises").then(({ copyFile }) =>
+  Promise.all([
+    copyFile(desktopShot, path.join(artifactsDir, "desktop-person-history-map.png")),
+    copyFile(mobileShot, path.join(artifactsDir, "mobile-bottom-sheet-person.png")),
+  ]),
+);
+
+console.log("wrote verification screenshots to docs/screenshots/ and /opt/cursor/artifacts/");
 await browser.close();
 server.close();

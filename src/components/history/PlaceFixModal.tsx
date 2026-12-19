@@ -104,7 +104,7 @@ function PlaceFixModalPanel({
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-end justify-center bg-[rgb(3_10_24/0.65)] p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-[1100] flex items-end justify-center bg-[rgb(3_10_24/0.65)] p-0 sm:items-center sm:p-4"
       role="presentation"
       onClick={onClose}
     >

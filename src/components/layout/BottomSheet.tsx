@@ -153,7 +153,7 @@ export const BottomSheet = forwardRef<BottomSheetHandle, BottomSheetProps>(
 
     return (
       <div
-        className="pointer-events-none fixed inset-x-0 bottom-0 z-20"
+        className="pointer-events-none fixed inset-x-0 bottom-0 z-[1000]"
         style={{ height: `${heightPx}px` }}
         data-sheet-snap={sheetSnapDataAttr(snap)}
         data-sheet-height-px={Math.round(heightPx)}
