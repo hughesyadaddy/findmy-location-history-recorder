@@ -243,6 +243,8 @@ export interface HistoryTimelineSelection {
   kind: "stop" | "trip" | "gap";
 }
 
+export type ConnectionStatus = "live" | "reconnecting" | "polling" | "stale";
+
 export interface TrackerMapProps {
   locations: RecorderLocation[];
   selectedKey: string | null;
@@ -252,6 +254,8 @@ export interface TrackerMapProps {
   analysis: TrackAnalysis | null;
   selectedTimelineId: string | null;
   onTimelineSelect: (selection: HistoryTimelineSelection | null) => void;
+  resolvedTheme: "light" | "dark";
+  hudInsets?: { top: number; bottom: number; left: number; right: number };
   mobileSheetHeightPx?: number;
   mobileLayout?: boolean;
   onMobileMapBackgroundTap?: () => void;
@@ -273,11 +277,9 @@ export interface AppHeaderProps {
 
 export interface BottomSheetProps {
   children: ReactNode;
-  title: string;
   barPeek?: string | null;
-  mock?: boolean;
-  onFitAll?: () => void;
   onHeightChange?: (heightPx: number, snap: SheetSnap) => void;
+  sheetRef?: RefObject<HTMLDivElement | null>;
 }
 
 export interface BottomSheetHandle {
@@ -290,11 +292,8 @@ export interface BottomSheetHandle {
 export interface PeopleListProps {
   people: PersonSummary[];
   selectedKey: string | null;
-  query: string;
-  onQueryChange: (query: string) => void;
   onSelect: (key: string) => void;
-  /** Highlight index for Arrow-key navigation (shard-3). */
-  activeIndex?: number;
+  loading?: boolean;
 }
 
 export interface ProfileCardProps {
@@ -313,6 +312,10 @@ export interface HistoryTimelineProps {
   stopPlaces: Record<string, StopPlaceResult>;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  /** Dim timeline while a new range loads in the background. */
+  loading?: boolean;
+  /** Stops still awaiting place resolution. */
+  placesLoading?: boolean;
 }
 
 export interface PlaceFixModalProps {

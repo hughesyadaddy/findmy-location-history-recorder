@@ -8,6 +8,11 @@ const page = await (
   await browser.newContext({ viewport: { width: 1440, height: 900 } })
 ).newPage();
 
+await page.addInitScript(() => {
+  localStorage.setItem("fmt-theme", "dark");
+  document.documentElement.dataset.theme = "dark";
+});
+
 await page.goto("http://127.0.0.1:4194/?mock=1", {
   waitUntil: "load",
   timeout: 60_000,

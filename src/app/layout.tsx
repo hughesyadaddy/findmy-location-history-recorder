@@ -19,6 +19,15 @@ const inter = Inter({
 
 const basePath = getBasePath();
 
+const themeBootScript = `
+(function(){try{
+  var k='fmt-theme',v=localStorage.getItem(k);
+  var p=(v==='light'||v==='dark'||v==='system')?v:'system';
+  var dark=p==='dark'||(p==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme=dark?'dark':'light';
+}catch(e){}})();
+`;
+
 export const metadata: Metadata = {
   title: "Find My Tracker",
   description:
@@ -40,12 +49,13 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#06101F",
-  colorScheme: "dark",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#F5F8FC" },
+    { media: "(prefers-color-scheme: dark)", color: "#06101F" },
+  ],
+  colorScheme: "light dark",
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: "cover",
 };
 
@@ -57,8 +67,12 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`c2-html dark ${plusJakarta.variable} ${inter.variable}`}
+      className={`c2-html ${plusJakarta.variable} ${inter.variable}`}
+      suppressHydrationWarning
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
+      </head>
       <body className="c2-body c2-root antialiased">{children}</body>
     </html>
   );

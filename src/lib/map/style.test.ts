@@ -1,25 +1,28 @@
 import { describe, expect, it } from "vitest";
 import {
-  ABYSS_FALLBACK_STYLE,
+  buildCartoDarkStyle,
+  buildCartoVoyagerStyle,
   isStyleSpecification,
   resolveMapStyle,
 } from "@/lib/map/style";
-import { C2_ABYSS } from "@/lib/map/constants";
 
 describe("resolveMapStyle", () => {
-  it("uses abyss fallback in mock/offline mode", () => {
-    const style = resolveMapStyle({ mock: true });
+  it("uses CARTO Voyager in light mode (including mock)", () => {
+    const style = resolveMapStyle({ theme: "light", mock: true });
     expect(isStyleSpecification(style)).toBe(true);
-    const spec = style as typeof ABYSS_FALLBACK_STYLE;
-    expect(spec.version).toBe(8);
-    const bg = spec.layers.find((l) => l.id === "background");
-    const paint = bg?.paint as { "background-color"?: string } | undefined;
-    expect(paint?.["background-color"]).toBe(C2_ABYSS);
+    const spec = style as ReturnType<typeof buildCartoVoyagerStyle>;
+    expect(spec.sources["carto-voyager"]).toBeDefined();
+    const tiles = spec.sources["carto-voyager"] as { tiles: string[] };
+    expect(tiles.tiles.some((t) => t.includes("voyager"))).toBe(true);
+    expect(tiles.tiles.length).toBe(4);
   });
 
-  it("returns network URL when not offline", () => {
-    const style = resolveMapStyle({});
-    expect(typeof style).toBe("string");
-    expect(String(style)).toContain("openfreemap");
+  it("uses CARTO dark raster in dark mode (including mock)", () => {
+    const style = resolveMapStyle({ theme: "dark", mock: true });
+    expect(isStyleSpecification(style)).toBe(true);
+    const spec = style as ReturnType<typeof buildCartoDarkStyle>;
+    expect(spec.sources["carto-dark"]).toBeDefined();
+    const tiles = spec.sources["carto-dark"] as { tiles: string[] };
+    expect(tiles.tiles.some((t) => t.includes("dark_all"))).toBe(true);
   });
 });

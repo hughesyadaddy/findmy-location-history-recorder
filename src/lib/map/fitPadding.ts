@@ -1,17 +1,17 @@
 import type { PaddingOptions } from "maplibre-gl";
 
-export function mapFitPadding(
-  inset: { bottom?: number; top?: number; left?: number; right?: number },
-  opts: { mobile?: boolean } = {},
-): PaddingOptions {
-  const mobile = opts.mobile ?? false;
-  const bottom = (inset.bottom ?? 0) + (mobile ? 24 : 40);
-  const top = (inset.top ?? 0) + (mobile ? 56 : 72);
-  const side = mobile ? 28 : 48;
+const BREATHE_PX = 24;
+
+export function mapFitPadding(inset: {
+  top?: number;
+  bottom?: number;
+  left?: number;
+  right?: number;
+}): PaddingOptions {
   return {
-    top,
-    bottom,
-    left: (inset.left ?? 0) + side,
-    right: (inset.right ?? 0) + side,
+    top: (inset.top ?? 0) + BREATHE_PX,
+    bottom: (inset.bottom ?? 0) + BREATHE_PX,
+    left: (inset.left ?? 0) + BREATHE_PX,
+    right: (inset.right ?? 0) + BREATHE_PX,
   };
 }

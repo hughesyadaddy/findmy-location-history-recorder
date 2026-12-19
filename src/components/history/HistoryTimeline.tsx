@@ -3,6 +3,7 @@
 import clsx from "clsx";
 import { useEffect, useMemo, useRef } from "react";
 import { CategoryPill } from "@/components/ui/CategoryPill";
+import { Skeleton } from "@/components/ui/Skeleton";
 import {
   formatClockRange,
   formatDurationSeconds,
@@ -28,6 +29,8 @@ export function HistoryTimeline({
   selectedId,
   onSelect,
   onFixStop,
+  loading = false,
+  placesLoading = false,
 }: HistoryTimelineExtras) {
   const rowRefs = useRef<Map<string, HTMLElement>>(new Map());
 
@@ -49,8 +52,29 @@ export function HistoryTimeline({
     el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [selectedId]);
 
+  if (!loading && analysis.stops.length === 0 && analysis.trips.length === 0) {
+    return (
+      <p className="px-4 py-6 text-center text-sm text-[var(--c2-muted)]">
+        No stops in this range
+      </p>
+    );
+  }
+
   return (
-    <ol className="c2-timeline list-none space-y-3 px-3 py-2">
+    <ol
+      className={clsx(
+        "c2-timeline list-none space-y-3 px-3 py-2 transition-opacity",
+        loading && "opacity-60",
+      )}
+      aria-busy={loading || placesLoading}
+    >
+      {placesLoading && rows.length === 0
+        ? Array.from({ length: 4 }).map((_, i) => (
+            <li key={i} className="relative pl-4">
+              <Skeleton className="h-16 w-full" />
+            </li>
+          ))
+        : null}
       {rows.map((row) => {
         if (row.kind === "trip") {
           const { trip } = row;
@@ -75,7 +99,7 @@ export function HistoryTimeline({
         const title =
           place?.name?.trim() ||
           stop.placeLabel?.trim() ||
-          "Unknown place";
+          (placesLoading ? "Locating…" : "Unknown place");
 
         return (
           <li key={stop.id} className="relative">
@@ -90,8 +114,8 @@ export function HistoryTimeline({
               className={clsx(
                 "ml-2 rounded-2xl border p-3 transition-shadow",
                 selected
-                  ? "c2-selected-ring border-[rgb(255_185_56/0.45)] bg-[rgb(255_185_56/0.08)]"
-                  : "border-[var(--c2-border)] bg-[rgb(11_29_56/0.35)] hover:bg-[rgb(21_59_103/0.35)]",
+                  ? "c2-selected-ring border-[color-mix(in_srgb,var(--c2-amber)_45%,transparent)] bg-[color-mix(in_srgb,var(--c2-amber)_8%,transparent)]"
+                  : "border-[var(--c2-border)] bg-[color-mix(in_srgb,var(--c2-midwater)_35%,transparent)] hover:bg-[color-mix(in_srgb,var(--c2-harbor)_35%,transparent)]",
               )}
             >
               <button

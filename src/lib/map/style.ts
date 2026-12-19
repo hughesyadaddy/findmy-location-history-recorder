@@ -1,83 +1,86 @@
 import type { StyleSpecification } from "maplibre-gl";
-import { C2_ABYSS, C2_NAVY } from "@/lib/map/constants";
-import { MAP_STYLE_DARK } from "@/lib/config";
 
-/** OpenFreeMap dark — harmonizes with abyss / navy chrome. */
-export const NAUTICAL_DARK_STYLE_URL = MAP_STYLE_DARK;
+const CARTO_SUBDOMAINS = ["a", "b", "c", "d"] as const;
 
-/** Carto Dark Matter raster fallback when vector style is unreachable. */
-export const CARTO_DARK_MATTER_RASTER: StyleSpecification = {
-  version: 8,
-  name: "fmt-carto-dark-fallback",
-  sources: {
-    "carto-dark": {
-      type: "raster",
-      tiles: [
-        "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
-        "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
-        "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
-      ],
-      tileSize: 256,
-      attribution: "&copy; OpenStreetMap &copy; CARTO",
-    },
-  },
-  layers: [
-    {
-      id: "background",
-      type: "background",
-      paint: { "background-color": C2_ABYSS },
-    },
-    {
-      id: "carto-dark-raster",
-      type: "raster",
-      source: "carto-dark",
-      paint: {
-        "raster-opacity": 0.92,
-        "raster-brightness-min": 0.05,
-        "raster-brightness-max": 0.75,
-        "raster-saturation": -0.35,
+function cartoTiles(path: string): string[] {
+  return CARTO_SUBDOMAINS.map(
+    (s) => `https://${s}.basemaps.cartocdn.com/rastertiles/${path}/{z}/{x}/{y}@2x.png`,
+  );
+}
+
+export type ResolvedMapTheme = "light" | "dark";
+
+/** CARTO Voyager — light street map. */
+export function buildCartoVoyagerStyle(): StyleSpecification {
+  return {
+    version: 8,
+    name: "fmt-carto-voyager",
+    sources: {
+      "carto-voyager": {
+        type: "raster",
+        tiles: cartoTiles("voyager"),
+        tileSize: 256,
+        attribution: "&copy; OpenStreetMap &copy; CARTO",
       },
     },
-  ],
-};
+    layers: [
+      {
+        id: "background",
+        type: "background",
+        paint: { "background-color": "#F5F8FC" },
+      },
+      {
+        id: "carto-voyager-raster",
+        type: "raster",
+        source: "carto-voyager",
+        paint: { "raster-opacity": 1 },
+      },
+    ],
+  };
+}
 
-/** Headless / offline-safe empty style — map never crashes without tiles. */
-export const ABYSS_FALLBACK_STYLE: StyleSpecification = {
-  version: 8,
-  name: "fmt-abyss-fallback",
-  sources: {},
-  layers: [
-    {
-      id: "background",
-      type: "background",
-      paint: {
-        "background-color": C2_ABYSS,
+/** CARTO Dark Matter — dark street map. */
+export function buildCartoDarkStyle(): StyleSpecification {
+  return {
+    version: 8,
+    name: "fmt-carto-dark",
+    sources: {
+      "carto-dark": {
+        type: "raster",
+        tiles: cartoTiles("dark_all"),
+        tileSize: 256,
+        attribution: "&copy; OpenStreetMap &copy; CARTO",
       },
     },
-    {
-      id: "fmt-fallback-vignette",
-      type: "background",
-      paint: {
-        "background-color": C2_NAVY,
-        "background-opacity": 0.12,
+    layers: [
+      {
+        id: "background",
+        type: "background",
+        paint: { "background-color": "#06101F" },
       },
-    },
-  ],
-};
+      {
+        id: "carto-dark-raster",
+        type: "raster",
+        source: "carto-dark",
+        paint: { "raster-opacity": 1 },
+      },
+    ],
+  };
+}
 
-export type MapStylePreference = "network" | "carto-raster" | "abyss";
+export function resolveBasemapStyle(theme: ResolvedMapTheme): StyleSpecification {
+  return theme === "light" ? buildCartoVoyagerStyle() : buildCartoDarkStyle();
+}
 
-/**
- * Resolves the basemap to use. Prefer OpenFreeMap dark; use static fallbacks in
- * mock/headless contexts so Playwright never depends on live tile CDNs.
- */
-export function resolveMapStyle(
-  opts: { mock?: boolean; offline?: boolean } = {},
-): string | StyleSpecification {
-  if (opts.mock || opts.offline) {
-    return ABYSS_FALLBACK_STYLE;
-  }
-  return NAUTICAL_DARK_STYLE_URL;
+/** @deprecated mock/offline always use real CARTO raster tiles */
+export function resolveMapStyle(opts: {
+  theme?: ResolvedMapTheme;
+  mock?: boolean;
+  offline?: boolean;
+} = {}): StyleSpecification {
+  void opts.mock;
+  void opts.offline;
+  return resolveBasemapStyle(opts.theme ?? "dark");
 }
 
 export function isStyleSpecification(

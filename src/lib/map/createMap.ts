@@ -1,11 +1,9 @@
 import * as maplibregl from "maplibre-gl";
-import { apiUrl, detectMockMode } from "@/lib/config";
+import { apiUrl } from "@/lib/config";
 import {
-  ABYSS_FALLBACK_STYLE,
-  CARTO_DARK_MATTER_RASTER,
-  isStyleSpecification,
-  NAUTICAL_DARK_STYLE_URL,
-  resolveMapStyle,
+  buildCartoDarkStyle,
+  resolveBasemapStyle,
+  type ResolvedMapTheme,
 } from "@/lib/map/style";
 
 let workerConfigured = false;
@@ -17,105 +15,56 @@ export function configureMapLibreWorker(): void {
   workerConfigured = true;
 }
 
-async function loadStyleWithFallback(
-  initial: string | maplibregl.StyleSpecification,
-): Promise<string | maplibregl.StyleSpecification> {
-  if (isStyleSpecification(initial)) return initial;
-  const mock = detectMockMode();
-  if (mock) return resolveMapStyle({ mock: true });
-
-  try {
-    const res = await fetch(initial, { mode: "cors" });
-    if (!res.ok) throw new Error(`style HTTP ${res.status}`);
-    const json = (await res.json()) as { version?: number };
-    if (json.version !== 8) throw new Error("invalid style version");
-    return initial;
-  } catch {
-    try {
-      const carto = NAUTICAL_DARK_STYLE_URL;
-      if (carto !== initial) {
-        const res = await fetch(carto, { mode: "cors" });
-        if (res.ok) {
-          const json = (await res.json()) as { version?: number };
-          if (json.version === 8) return carto;
-        }
-      }
-    } catch {
-      /* use raster / abyss */
-    }
-    return CARTO_DARK_MATTER_RASTER;
-  }
-}
-
 export function createMap(
   container: HTMLElement,
-  style?: string | maplibregl.StyleSpecification,
+  theme: ResolvedMapTheme = "dark",
 ): Promise<maplibregl.Map> {
   configureMapLibreWorker();
+  const style = resolveBasemapStyle(theme);
 
-  const stylePromise = loadStyleWithFallback(
-    style ?? resolveMapStyle({ mock: detectMockMode() }),
-  );
+  return new Promise((resolve, reject) => {
+    const map = new maplibregl.Map({
+      container,
+      style,
+      center: [-122.3321, 47.6062],
+      zoom: 10,
+      attributionControl: { compact: true },
+      fadeDuration: 200,
+      canvasContextAttributes: { preserveDrawingBuffer: true },
+    });
 
-  return stylePromise.then(
-    (resolvedStyle) =>
-      new Promise((resolve, reject) => {
-        const map = new maplibregl.Map({
-          container,
-          style: resolvedStyle,
-          center: [-122.3321, 47.6062],
-          zoom: 10,
-          attributionControl: { compact: true },
-          fadeDuration: 200,
-        });
+    map.addControl(
+      new maplibregl.NavigationControl({ showCompass: false }),
+      "bottom-right",
+    );
 
-        map.addControl(
-          new maplibregl.NavigationControl({ showCompass: false }),
-          "bottom-right",
-        );
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      map.resize();
+      map.once("idle", () => {
+        container.dataset.mapReady = "true";
+        resolve(map);
+      });
+    };
 
-        let settled = false;
-        const settle = (m: maplibregl.Map) => {
-          if (settled) return;
-          settled = true;
-          m.resize();
-          m.once("idle", () => {
-            container.dataset.mapReady = "true";
-            resolve(m);
-          });
-        };
+    map.once("load", finish);
 
-        const onError = (e: maplibregl.ErrorEvent) => {
-          if (settled) return;
-          const msg = e.error?.message ?? "";
-          if (/could not be decoded|Failed to fetch|NetworkError/i.test(msg)) {
-            try {
-              map.setStyle(ABYSS_FALLBACK_STYLE);
-              settle(map);
-            } catch {
-              reject(e.error ?? e);
-            }
-          }
-        };
-
-        map.on("error", onError);
-
-        const timeout = setTimeout(() => {
-          if (!settled) {
-            try {
-              map.setStyle(ABYSS_FALLBACK_STYLE);
-              settle(map);
-            } catch {
-              reject(new Error("Map load timeout"));
-            }
-          }
-        }, 45_000);
-
+    map.once("error", (e: maplibregl.ErrorEvent) => {
+      if (settled || map.isStyleLoaded()) return;
+      const msg = e.error?.message ?? "";
+      if (/source|sprite|glyph/i.test(msg)) return;
+      settled = true;
+      try {
+        map.setStyle(buildCartoDarkStyle());
         map.once("load", () => {
-          clearTimeout(timeout);
-          map.off("error", onError);
-          settle(map);
+          container.dataset.mapReady = "true";
+          resolve(map);
         });
-      }),
-  );
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+  });
 }

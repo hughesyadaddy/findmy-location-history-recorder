@@ -56,7 +56,6 @@ for (const { name, context } of cases) {
   const search = headerSearch(page);
   await search.fill("Jose");
   await page.waitForTimeout(300);
-  await search.press("ArrowDown");
   await search.press("Enter");
 
   await page.waitForFunction(() => {

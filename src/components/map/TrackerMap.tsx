@@ -12,14 +12,8 @@ import type {
 import { detectMockMode, isMockEnabled } from "@/lib/config";
 import { createMap } from "@/lib/map/createMap";
 import {
-  C2_ABYSS,
-  C2_AMBER,
-  C2_NAVY,
-  C2_SEA_GLASS,
-  C2_SKY,
   FORBIDDEN_ROUTE_DOT_LAYERS,
   LAYER,
-  SOURCE,
 } from "@/lib/map/constants";
 import {
   buildHotspotsGeoJson,
@@ -28,7 +22,12 @@ import {
   computeAnalysisBounds,
 } from "@/lib/map/geojson";
 import { mapFitPadding } from "@/lib/map/fitPadding";
-import { resolveMapStyle } from "@/lib/map/style";
+import {
+  clearHistoryGeoJson,
+  syncHistoryGeoJson,
+} from "@/lib/map/historyLayers";
+import { mapColorsForTheme } from "@/lib/map/mapColors";
+import { resolveBasemapStyle } from "@/lib/map/style";
 
 function personKey(loc: RecorderLocation): string {
   return `${loc.username}/${loc.device}`;
@@ -123,11 +122,13 @@ export function TrackerMap({
   onMobileHistoryFeatureTap,
   onMobileLiveMarkerTap,
   onMobileMapUserGesture,
+  resolvedTheme,
+  hudInsets,
 }: TrackerMapProps) {
     const containerRef = useRef<HTMLDivElement>(null);
     const mapInstance = useRef<maplibregl.Map | null>(null);
     const markersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
-    const [zoom, setZoom] = useState(10);
+    const [clusterZoom, setClusterZoom] = useState(10);
     const [mapReady, setMapReady] = useState(false);
     const isProgrammaticMoveRef = useRef(false);
     const programmaticTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
@@ -187,14 +188,22 @@ export function TrackerMap({
       [onSelect],
     );
 
-    const getPadding = useCallback(
-      () =>
-        mapFitPadding(
-          { bottom: mobileSheetHeightPx },
-          { mobile: mobileLayout },
-        ),
-      [mobileLayout, mobileSheetHeightPx],
+    const mapColors = useMemo(
+      () => mapColorsForTheme(resolvedTheme),
+      [resolvedTheme],
     );
+
+    const getPadding = useCallback(() => {
+      const inset = {
+        top: hudInsets?.top ?? 0,
+        bottom: mobileLayout
+          ? Math.max(hudInsets?.bottom ?? 0, mobileSheetHeightPx)
+          : (hudInsets?.bottom ?? 0),
+        left: hudInsets?.left ?? 0,
+        right: hudInsets?.right ?? 0,
+      };
+      return mapFitPadding(inset);
+    }, [hudInsets, mobileLayout, mobileSheetHeightPx]);
 
     const runProgrammaticCamera = useCallback((fn: () => void) => {
       isProgrammaticMoveRef.current = true;
@@ -312,7 +321,7 @@ export function TrackerMap({
     const installDebugHook = useCallback((map: maplibregl.Map) => {
       if (!detectMockMode() && !isMockEnabled()) return;
       const debug: FmtMapDebug = {
-        tripLineColor: C2_SKY,
+        tripLineColor: mapColors.route,
         getLayerIds: () => map.getStyle().layers?.map((l) => l.id) ?? [],
         hasHotspotLayer: () => Boolean(map.getLayer(LAYER.hotspotsGlow)),
         hasTripLineLayer: () => Boolean(map.getLayer(LAYER.tripsLine)),
@@ -323,15 +332,14 @@ export function TrackerMap({
         getSources: () => Object.keys(map.getStyle().sources ?? {}),
       };
       window.__FMT_MAP_DEBUG__ = debug;
-    }, []);
+    }, [mapColors.route]);
+
+    const themeOnMapRef = useRef<typeof resolvedTheme | null>(null);
 
     useEffect(() => {
       if (!containerRef.current || mapInstance.current) return;
       let cancelled = false;
-      void createMap(
-        containerRef.current,
-        resolveMapStyle({ mock: detectMockMode() }),
-      ).then((map) => {
+      void createMap(containerRef.current, resolvedTheme).then((map) => {
         if (cancelled) {
           map.remove();
           return;
@@ -340,14 +348,17 @@ export function TrackerMap({
         window.__fmtMapInstance = map;
         installDebugHook(map);
         setMapReady(true);
-        const syncZoom = () => setZoom(map.getZoom());
-        map.on("zoom", syncZoom);
+        const syncZoom = () =>
+          setClusterZoom(Math.floor(map.getZoom()));
+        map.on("zoomend", syncZoom);
         map.on("moveend", syncZoom);
         map.on("moveend", () => {
           if (isProgrammaticMoveRef.current) {
             isProgrammaticMoveRef.current = false;
           }
         });
+        syncZoom();
+        themeOnMapRef.current = resolvedTheme;
       });
       return () => {
         cancelled = true;
@@ -364,33 +375,19 @@ export function TrackerMap({
         }
         if (window.__FMT_MAP_DEBUG__) delete window.__FMT_MAP_DEBUG__;
       };
-    }, [installDebugHook]);
+    }, [installDebugHook, resolvedTheme]);
 
+    const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => {
       const map = mapInstance.current;
       if (!map || !mapReady) return;
-      map.resize();
-    }, [mapReady, mobileSheetHeightPx, mobileLayout]);
+      if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
+      resizeTimerRef.current = setTimeout(() => map.resize(), 120);
+    }, [mapReady, mobileSheetHeightPx, mobileLayout, hudInsets]);
 
-    const removeHistoryLayers = useCallback((map: maplibregl.Map) => {
-      for (const id of [
-        LAYER.stopsSelectedRing,
-        LAYER.stopsBubble,
-        LAYER.tripsSelectedGlow,
-        LAYER.tripsLine,
-        LAYER.hotspotsGlow,
-      ]) {
-        if (map.getLayer(id)) map.removeLayer(id);
-      }
-      for (const id of [SOURCE.stops, SOURCE.trips, SOURCE.hotspots]) {
-        if (map.getSource(id)) map.removeSource(id);
-      }
-    }, []);
-
-    const syncHistoryLayers = useCallback(() => {
+    const pushHistoryToMap = useCallback(() => {
       const map = mapInstance.current;
-      if (!map || !historyMode || !analysis) return;
-
+      if (!map || !mapReady || !historyMode || !analysis) return;
       const hotspots = buildHotspotsGeoJson(analysis.hotspots);
       const stops = buildStopsGeoJson(analysis.stops, {
         selectedId: selectedTimelineId,
@@ -400,139 +397,59 @@ export function TrackerMap({
         historyLocations,
         selectedTimelineId,
       );
-
-      const apply = () => {
-        removeHistoryLayers(map);
-
-        map.addSource(SOURCE.hotspots, { type: "geojson", data: hotspots });
-        map.addLayer({
-          id: LAYER.hotspotsGlow,
-          type: "circle",
-          source: SOURCE.hotspots,
-          paint: {
-            "circle-radius": [
-              "interpolate",
-              ["linear"],
-              ["get", "heatIntensity"],
-              0.15,
-              18,
-              1,
-              52,
-            ],
-            "circle-color": C2_SEA_GLASS,
-            "circle-opacity": [
-              "interpolate",
-              ["linear"],
-              ["get", "heatIntensity"],
-              0.15,
-              0.12,
-              1,
-              0.38,
-            ],
-            "circle-blur": 0.85,
-          },
-        });
-
-        map.addSource(SOURCE.trips, { type: "geojson", data: trips });
-        map.addLayer({
-          id: LAYER.tripsLine,
-          type: "line",
-          source: SOURCE.trips,
-          paint: {
-            "line-color": C2_SKY,
-            "line-width": [
-              "case",
-              ["==", ["get", "selected"], true],
-              5.5,
-              3.5,
-            ],
-            "line-opacity": 0.92,
-          },
-          layout: { "line-cap": "round", "line-join": "round" },
-        });
-        map.addLayer({
-          id: LAYER.tripsSelectedGlow,
-          type: "line",
-          source: SOURCE.trips,
-          filter: ["==", ["get", "selected"], true],
-          paint: {
-            "line-color": C2_AMBER,
-            "line-width": 9,
-            "line-opacity": 0.45,
-            "line-blur": 1.2,
-          },
-          layout: { "line-cap": "round", "line-join": "round" },
-        });
-
-        map.addSource(SOURCE.stops, { type: "geojson", data: stops });
-        map.addLayer({
-          id: LAYER.stopsBubble,
-          type: "circle",
-          source: SOURCE.stops,
-          paint: {
-            "circle-radius": ["get", "bubbleRadius"],
-            "circle-color": C2_SEA_GLASS,
-            "circle-stroke-width": 2,
-            "circle-stroke-color": C2_ABYSS,
-            "circle-opacity": 0.92,
-          },
-        });
-        map.addLayer({
-          id: LAYER.stopsSelectedRing,
-          type: "circle",
-          source: SOURCE.stops,
-          filter: ["==", ["get", "selected"], true],
-          paint: {
-            "circle-radius": ["+", ["get", "bubbleRadius"], 8],
-            "circle-color": C2_AMBER,
-            "circle-opacity": 0.35,
-            "circle-blur": 0.5,
-            "circle-stroke-width": 3,
-            "circle-stroke-color": C2_AMBER,
-          },
-        });
-
-        installDebugHook(map);
-      };
-
-      if (map.isStyleLoaded()) apply();
-      else map.once("idle", apply);
+      syncHistoryGeoJson(map, { hotspots, stops, trips }, mapColors);
+      installDebugHook(map);
     }, [
       analysis,
       historyLocations,
       historyMode,
       installDebugHook,
-      removeHistoryLayers,
+      mapColors,
+      mapReady,
       selectedTimelineId,
     ]);
 
-    const historyVisualKey = useMemo(() => {
+    useEffect(() => {
+      const map = mapInstance.current;
+      if (!map || !mapReady) return;
+      if (themeOnMapRef.current === resolvedTheme) return;
+      themeOnMapRef.current = resolvedTheme;
+      const style = resolveBasemapStyle(resolvedTheme);
+      map.setStyle(style, { diff: false });
+      map.once("style.load", () => {
+        pushHistoryToMap();
+        installDebugHook(map);
+      });
+    }, [resolvedTheme, mapReady, pushHistoryToMap, installDebugHook]);
+
+    const historyFitKey = useMemo(() => {
       if (!analysis) return "";
-      return `${analysis.deviceKey}:${analysis.fromTst}:${analysis.toTst}:${selectedTimelineId ?? ""}`;
-    }, [analysis, selectedTimelineId]);
+      return `${analysis.deviceKey}:${analysis.fromTst}:${analysis.toTst}`;
+    }, [analysis]);
 
     useEffect(() => {
       const map = mapInstance.current;
       if (!map || !mapReady) return;
       if (historyMode && analysis) {
-        syncHistoryLayers();
+        pushHistoryToMap();
       } else {
-        removeHistoryLayers(map);
+        clearHistoryGeoJson(map);
         analysisFitKeyRef.current = null;
       }
     }, [
       analysis,
+      historyFitKey,
       historyMode,
-      historyVisualKey,
+      historyLocations,
       mapReady,
-      removeHistoryLayers,
-      syncHistoryLayers,
+      pushHistoryToMap,
+      selectedTimelineId,
     ]);
 
     useEffect(() => {
       if (!mapReady || !historyMode || !analysis) return;
-      if (analysisFitKeyRef.current === historyVisualKey) return;
-      analysisFitKeyRef.current = historyVisualKey;
+      if (analysisFitKeyRef.current === historyFitKey) return;
+      analysisFitKeyRef.current = historyFitKey;
       const bounds = computeAnalysisBounds(analysis, historyLocations);
       const map = mapInstance.current;
       if (!map || !bounds) return;
@@ -548,7 +465,7 @@ export function TrackerMap({
       getPadding,
       historyLocations,
       historyMode,
-      historyVisualKey,
+      historyFitKey,
       mapReady,
       runProgrammaticCamera,
     ]);
@@ -647,18 +564,39 @@ export function TrackerMap({
       };
     }, [mapReady]);
 
+    const updatePinEl = useCallback(
+      (pin: HTMLElement, loc: SpreadLoc, selected: boolean) => {
+        pin.className = selected ? "fmt-pin-selected" : "fmt-pin";
+        pin.style.borderColor = selected ? mapColors.amber : mapColors.seaGlass;
+        pin.style.background = `linear-gradient(145deg, ${mapColors.navy}, ${mapColors.abyss})`;
+        const freshDot = pin.querySelector("[data-fresh-dot]");
+        if (isLocationFresh(loc.tst)) {
+          if (!freshDot) {
+            const dot = document.createElement("span");
+            dot.dataset.freshDot = "1";
+            dot.style.cssText = [
+              "position:absolute;right:0;bottom:0;width:10px;height:10px;border-radius:9999px;",
+              `background:var(--c2-green-ink);border:2px solid ${mapColors.markerStroke};`,
+            ].join("");
+            pin.appendChild(dot);
+          }
+        } else {
+          freshDot?.remove();
+        }
+      },
+      [mapColors],
+    );
+
     const buildPinEl = useCallback(
       (loc: SpreadLoc, selected: boolean) => {
         const el = document.createElement("div");
         el.className = "fmt-marker";
         el.dataset.testid = "tracker-person-marker";
         const pin = document.createElement("div");
-        pin.className = selected ? "fmt-pin-selected" : "fmt-pin";
         pin.style.cssText = [
           "width:36px;height:36px;border-radius:9999px;display:flex;align-items:center;justify-content:center;",
-          `border:2px solid ${selected ? C2_AMBER : C2_SEA_GLASS};`,
-          `background:linear-gradient(145deg, ${C2_NAVY}, ${C2_ABYSS});`,
-          "box-shadow:0 4px 14px rgba(0,0,0,0.45);position:relative;",
+          "border:2px solid;",
+          "box-shadow:0 4px 14px rgba(0,0,0,0.35);position:relative;",
         ].join("");
         if (loc.face) {
           const img = document.createElement("img");
@@ -672,38 +610,34 @@ export function TrackerMap({
         } else {
           const span = document.createElement("span");
           span.textContent = initials(displayName(loc));
-          span.style.cssText = `font:700 12px system-ui;color:${C2_SEA_GLASS}`;
+          span.style.cssText = `font:700 12px system-ui;color:${mapColors.seaGlass}`;
           pin.appendChild(span);
         }
-        if (isLocationFresh(loc.tst)) {
-          const dot = document.createElement("span");
-          dot.style.cssText = [
-            "position:absolute;right:0;bottom:0;width:10px;height:10px;border-radius:9999px;",
-            "background:#3ccf7f;border:2px solid #06101F;",
-          ].join("");
-          pin.appendChild(dot);
-        }
+        updatePinEl(pin, loc, selected);
         el.appendChild(pin);
         return el;
       },
-      [],
+      [mapColors.seaGlass, updatePinEl],
     );
 
-    const buildClusterEl = useCallback((count: number) => {
-      const el = document.createElement("div");
-      el.dataset.testid = "tracker-cluster-marker";
-      const cluster = document.createElement("div");
-      cluster.style.cssText = [
-        "min-width:40px;height:40px;padding:0 10px;border-radius:9999px;",
-        "display:flex;align-items:center;justify-content:center;",
-        `background:linear-gradient(145deg, ${C2_SEA_GLASS}, #1a8f86);`,
-        `color:${C2_ABYSS};font:800 13px system-ui;`,
-        "box-shadow:0 4px 16px rgba(43,212,200,0.35);",
-      ].join("");
-      cluster.textContent = String(count);
-      el.appendChild(cluster);
-      return el;
-    }, []);
+    const buildClusterEl = useCallback(
+      (count: number) => {
+        const el = document.createElement("div");
+        el.dataset.testid = "tracker-cluster-marker";
+        const cluster = document.createElement("div");
+        cluster.style.cssText = [
+          "min-width:40px;height:40px;padding:0 10px;border-radius:9999px;",
+          "display:flex;align-items:center;justify-content:center;",
+          `background:linear-gradient(145deg, ${mapColors.seaGlass}, ${mapColors.seaGlass});`,
+          `color:${mapColors.abyss};font:800 13px system-ui;`,
+          "box-shadow:0 4px 16px rgba(43,212,200,0.35);",
+        ].join("");
+        cluster.textContent = String(count);
+        el.appendChild(cluster);
+        return el;
+      },
+      [mapColors],
+    );
 
     const upsertMarker = useCallback(
       (
@@ -735,8 +669,15 @@ export function TrackerMap({
           };
         }
         if (existing) {
-          existing.remove();
-          markersRef.current.delete(id);
+          existing.setLngLat([lon, lat]);
+          const pin = element.querySelector<HTMLElement>(".fmt-pin, .fmt-pin-selected");
+          const existingPin = existing.getElement().querySelector<HTMLElement>(
+            ".fmt-pin, .fmt-pin-selected",
+          );
+          if (pin && existingPin && pin !== existingPin) {
+            existingPin.replaceWith(pin);
+          }
+          return existing;
         }
         const marker = new maplibregl.Marker({ element, anchor: "center" })
           .setLngLat([lon, lat])
@@ -780,7 +721,7 @@ export function TrackerMap({
         bounds.getEast(),
         bounds.getNorth(),
       ];
-      const clusters = index.getClusters(bbox, Math.floor(zoom));
+      const clusters = index.getClusters(bbox, clusterZoom);
       const active = new Set<string>();
 
       clusters.forEach((feat) => {
@@ -818,16 +759,26 @@ export function TrackerMap({
         const key = props.personKey!;
         const loc = spread.find((s) => personKey(s) === key);
         if (!loc) return;
-        const el = buildPinEl(loc, selectedKey === key);
-        upsertMarker(
-          markersRef.current.get(key),
-          key,
-          lon,
-          lat,
-          el,
-          map,
-          () => selectPersonFromMap(key),
-        );
+        const markerId = key;
+        const marker = markersRef.current.get(markerId);
+        if (marker) {
+          marker.setLngLat([lon, lat]);
+          const pin = marker
+            .getElement()
+            .querySelector<HTMLElement>(".fmt-pin, .fmt-pin-selected");
+          if (pin) updatePinEl(pin, loc, selectedKey === key);
+        } else {
+          const el = buildPinEl(loc, selectedKey === key);
+          upsertMarker(
+            undefined,
+            markerId,
+            lon,
+            lat,
+            el,
+            map,
+            () => selectPersonFromMap(key),
+          );
+        }
         active.add(key);
       });
 
@@ -848,7 +799,8 @@ export function TrackerMap({
       selectedKey,
       spread,
       upsertMarker,
-      zoom,
+      updatePinEl,
+      clusterZoom,
     ]);
 
     return (

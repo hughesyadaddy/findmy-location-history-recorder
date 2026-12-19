@@ -11,7 +11,10 @@ import { TrackerMap } from "@/components/map/TrackerMap";
 import { PeopleList } from "@/components/people/PeopleList";
 import { ProfileCard } from "@/components/people/ProfileCard";
 import { AuthExpiredBanner } from "@/components/ui/AuthExpiredBanner";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { useHudInsets } from "@/hooks/useHudInsets";
 import { useIsMobile } from "@/hooks/useMediaQuery";
+import { useTheme } from "@/hooks/useTheme";
 import { useUrlState } from "@/hooks/useUrlState";
 import {
   AuthExpiredError,
@@ -34,6 +37,7 @@ import {
   parseDeviceKey,
 } from "@/lib/api/recorder";
 import { DEVICE_NAME, isMockEnabled, POLL_INTERVAL_MS } from "@/lib/config";
+import type { LiveConnectionStatus } from "@/lib/live/websocket";
 import { createLiveUpdates } from "@/lib/live/websocket";
 import { resetMockProvider } from "@/lib/mock/provider";
 import { filterPeople } from "@/lib/search/peopleSearch";
@@ -42,6 +46,7 @@ import { resolveDateRange } from "@/lib/time/ranges";
 import type {
   AuthState,
   BottomSheetHandle,
+  ConnectionStatus,
   HistoryTimelineSelection,
   PersonSummary,
   RecorderLocation,
@@ -119,16 +124,42 @@ function mergeLastIntoPeople(
   );
 }
 
+function PersonHistorySkeleton() {
+  return (
+    <div className="space-y-3 p-3" aria-busy aria-label="Loading history">
+      <div className="c2-card space-y-2">
+        <Skeleton className="h-5 w-2/3" />
+        <Skeleton className="h-4 w-1/2" />
+      </div>
+      <div className="flex gap-2 overflow-hidden px-1">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Skeleton key={i} className="h-8 w-20 shrink-0 rounded-full" />
+        ))}
+      </div>
+      {Array.from({ length: 5 }).map((_, i) => (
+        <Skeleton key={i} className="h-14 w-full" />
+      ))}
+    </div>
+  );
+}
+
 export function TrackerApp() {
   const isMobile = useIsMobile();
   const { state: urlState, push, replace } = useUrlState();
+  const { preference: themePreference, resolved: resolvedTheme, cycle: cycleTheme } =
+    useTheme();
+
+  const headerRef = useRef<HTMLElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const sheetOuterRef = useRef<HTMLDivElement>(null);
 
   const [mock, setMock] = useState(false);
   const [people, setPeople] = useState<PersonSummary[]>([]);
+  const [rosterReady, setRosterReady] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [searchActiveIndex, setSearchActiveIndex] = useState(-1);
+  const [searchActiveIndex, setSearchActiveIndex] = useState(0);
   const [connectionStatus, setConnectionStatus] =
-    useState<"live" | "polling" | "stale">("polling");
+    useState<ConnectionStatus>("polling");
 
   const [auth, setAuth] = useState<AuthState | null>(null);
   const [analysis, setAnalysis] = useState<TrackAnalysis | null>(null);
@@ -136,17 +167,27 @@ export function TrackerApp() {
     [],
   );
   const [historyReady, setHistoryReady] = useState(false);
+  const [historyFetching, setHistoryFetching] = useState(false);
   const [stopPlaces, setStopPlaces] = useState<Record<string, StopPlaceResult>>(
     {},
   );
+  const [placesResolving, setPlacesResolving] = useState(false);
 
   const [fixStop, setFixStop] = useState<StopSegment | null>(null);
   const [mobileSheetHeightPx, setMobileSheetHeightPx] = useState(400);
+  const [panelPhase, setPanelPhase] = useState<"entering" | "active">("active");
 
   const mapRef = useRef<TrackerMapHandle | null>(null);
   const sheetRef = useRef<BottomSheetHandle | null>(null);
   const lastLiveAtRef = useRef(0);
-  const flownToPersonRef = useRef<string | null>(null);
+  const historyPersonRef = useRef<string | null>(null);
+
+  const hudInsets = useHudInsets({
+    header: headerRef,
+    panel: panelRef,
+    sheet: sheetOuterRef,
+    enabled: true,
+  });
 
   const selectedKey = urlState.personId;
   const historyOpen = Boolean(selectedKey);
@@ -189,17 +230,12 @@ export function TrackerApp() {
         delete next.to;
       }
       push(next);
-      const p = people.find((x) => x.key === key);
-      if (p?.last && flownToPersonRef.current !== key) {
-        flownToPersonRef.current = key;
-        mapRef.current?.flyToPerson(key);
-      }
     },
-    [people, push, urlState],
+    [push, urlState],
   );
 
   const clearPerson = useCallback(() => {
-    flownToPersonRef.current = null;
+    historyPersonRef.current = null;
     replace({
       personId: null,
       range: "today",
@@ -210,6 +246,7 @@ export function TrackerApp() {
     setHistoryLocations([]);
     setStopPlaces({});
     setHistoryReady(false);
+    setHistoryFetching(false);
   }, [replace, urlState.mock]);
 
   const onDateRangeChange = useCallback(
@@ -263,29 +300,29 @@ export function TrackerApp() {
     try {
       const rows = await loadPeopleSummaries();
       setPeople(rows);
+      setRosterReady(true);
       return rows;
     } catch (err) {
-      if (err instanceof AuthExpiredError) return [];
+      if (err instanceof AuthExpiredError) {
+        setRosterReady(true);
+        return [];
+      }
       throw err;
     }
   }, []);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- bootstrap people list on mount
-    void refreshPeople().then((rows) => {
-      const key = urlState.personId;
-      if (!key) return;
-      const p = rows.find((x) => x.key === key);
-      if (p?.last && flownToPersonRef.current !== key) {
-        flownToPersonRef.current = key;
-        mapRef.current?.flyToPerson(key);
-      }
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- initial mount only
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- bootstrap roster on mount
+    void refreshPeople();
   }, [refreshPeople]);
 
   useEffect(() => {
     if (auth?.status === "expired") return;
+
+    const applyLiveStatus = (status: LiveConnectionStatus) => {
+      setConnectionStatus(status);
+      if (status === "live") lastLiveAtRef.current = Date.now();
+    };
 
     const live = createLiveUpdates(
       (locs) => {
@@ -297,13 +334,14 @@ export function TrackerApp() {
         mock: isMockEnabled(),
         pollIntervalMs: POLL_INTERVAL_MS,
         poll: () => fetchLastLocations(),
+        onStatus: applyLiveStatus,
       },
     );
     live.start();
 
     const staleTimer = setInterval(() => {
       if (Date.now() - lastLiveAtRef.current > POLL_INTERVAL_MS * 2) {
-        setConnectionStatus("stale");
+        setConnectionStatus((s) => (s === "live" ? "stale" : s));
       }
     }, 15_000);
 
@@ -315,16 +353,29 @@ export function TrackerApp() {
 
   useEffect(() => {
     if (!selectedKey || auth?.status === "expired") {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- reset when person cleared
+      if (!selectedKey) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- reset when person cleared
+        setAnalysis(null);
+        setHistoryLocations([]);
+        setStopPlaces({});
+        setHistoryReady(false);
+        setHistoryFetching(false);
+        historyPersonRef.current = null;
+      }
+      return;
+    }
+
+    if (historyPersonRef.current !== selectedKey) {
+      historyPersonRef.current = selectedKey;
       setAnalysis(null);
       setHistoryLocations([]);
       setStopPlaces({});
       setHistoryReady(false);
-      return;
     }
 
     let cancelled = false;
-    setHistoryReady(false);
+    setHistoryFetching(true);
+
     const { user, device } = parseDeviceKey(selectedKey);
     const rangeWindow = resolveDateRange({
       preset: urlState.range,
@@ -349,17 +400,22 @@ export function TrackerApp() {
         setHistoryLocations(active);
         setAnalysis(nextAnalysis);
 
+        setPlacesResolving(true);
         const resolved = await resolveStopPlaces(user, nextAnalysis.stops);
         if (cancelled) return;
         setStopPlaces(mapPlacesByStopId(nextAnalysis.stops, resolved));
       } catch {
-        if (!cancelled) {
+        if (!cancelled && historyPersonRef.current === selectedKey) {
           setAnalysis(null);
           setHistoryLocations([]);
           setStopPlaces({});
         }
       } finally {
-        if (!cancelled) setHistoryReady(true);
+        if (!cancelled) {
+          setHistoryReady(true);
+          setHistoryFetching(false);
+          setPlacesResolving(false);
+        }
       }
     })();
 
@@ -388,6 +444,13 @@ export function TrackerApp() {
     if (!valid) patchUrl({ selectedId: null }, "replace");
   }, [analysis, patchUrl, urlState.selectedId]);
 
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- panel enter animation tick
+    setPanelPhase("entering");
+    const id = requestAnimationFrame(() => setPanelPhase("active"));
+    return () => cancelAnimationFrame(id);
+  }, [historyOpen, selectedKey, urlState.selectedId]);
+
   const handleSaveOverride = useCallback(
     async (req: Parameters<typeof savePlaceOverride>[0]) => {
       if (!selectedKey || !analysis) return;
@@ -410,6 +473,14 @@ export function TrackerApp() {
     [analysis, selectedKey],
   );
 
+  const sheetResizeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onSheetHeightChange = useCallback((px: number) => {
+    if (sheetResizeTimer.current) clearTimeout(sheetResizeTimer.current);
+    sheetResizeTimer.current = setTimeout(() => {
+      setMobileSheetHeightPx(px);
+    }, 120);
+  }, []);
+
   const minimizeSheetOnMapGesture = useCallback(() => {
     if (sheetRef.current?.getSnap() !== "bar") {
       sheetRef.current?.minimizeToBar();
@@ -422,9 +493,10 @@ export function TrackerApp() {
     }
   }, []);
 
-  const mapLocations = historyOpen
-    ? historyLocations
-    : (people.map((p) => p.last).filter(Boolean) as RecorderLocation[]);
+  const mapLocations =
+    historyOpen && analysis
+      ? historyLocations
+      : (people.map((p) => p.last).filter(Boolean) as RecorderLocation[]);
 
   const sheetPeek = useMemo(() => {
     if (!urlState.selectedId || !analysis) return null;
@@ -437,14 +509,14 @@ export function TrackerApp() {
   const fixInitial =
     fixStop && stopPlaces[fixStop.id] ? stopPlaces[fixStop.id]! : null;
 
-  const panelTitle = selectedPerson
-    ? selectedPerson.displayName
-    : "Find My Tracker";
+  const showPersonSkeleton =
+    Boolean(selectedKey) &&
+    (!rosterReady || (historyOpen && (!analysis || !historyReady)));
 
   const historyPanel =
     selectedPerson &&
     analysis && (
-      <>
+      <div className="c2-phase-panel" data-phase={panelPhase}>
         <ProfileCard
           person={selectedPerson}
           place={
@@ -454,7 +526,7 @@ export function TrackerApp() {
           }
           hotspotCount={analysis.hotspots.length}
           onClose={clearPerson}
-          onRecenter={() => mapRef.current?.flyToPerson(selectedPerson.key)}
+          onRecenter={() => mapRef.current?.fitAll()}
         />
         <DateRangeControl value={urlState} onChange={onDateRangeChange} />
         <HistoryTimeline
@@ -463,24 +535,26 @@ export function TrackerApp() {
           selectedId={urlState.selectedId}
           onSelect={onTimelineSelect}
           onFixStop={setFixStop}
+          loading={historyFetching}
+          placesLoading={placesResolving}
         />
-      </>
+      </div>
     );
 
   const authBanner =
     auth?.status === "expired" ? <AuthExpiredBanner auth={auth} /> : null;
 
-  const overviewPanel = (
-    <>
+  const panelBody = showPersonSkeleton ? (
+    <PersonHistorySkeleton />
+  ) : (
+    historyPanel ?? (
       <PeopleList
         people={filteredPeople}
         selectedKey={selectedKey}
-        query={searchQuery}
-        onQueryChange={setSearchQuery}
         onSelect={selectPerson}
-        activeIndex={searchActiveIndex}
+        loading={!rosterReady}
       />
-    </>
+    )
   );
 
   const { user: fixUser } = selectedKey
@@ -492,10 +566,12 @@ export function TrackerApp() {
       className="relative h-[100dvh] w-full overflow-hidden bg-[var(--c2-bg)]"
       data-url-person={selectedKey ?? ""}
       data-history-ready={
-        historyOpen ? (historyReady ? "true" : "false") : "true"
+        historyOpen ? (historyReady && Boolean(analysis) ? "true" : "false") : "true"
       }
+      data-theme-mode={resolvedTheme}
     >
       <AppHeader
+        ref={headerRef}
         mock={mock}
         onFitAll={() => mapRef.current?.fitAll()}
         people={people}
@@ -507,6 +583,8 @@ export function TrackerApp() {
         connectionStatus={connectionStatus}
         logoutUrl={authUrls.logoutUrl}
         onGoOverview={clearPerson}
+        themePreference={themePreference}
+        onCycleTheme={cycleTheme}
       />
 
       <div className="absolute inset-0 z-0">
@@ -515,8 +593,10 @@ export function TrackerApp() {
           selectedKey={selectedKey}
           onSelect={selectPerson}
           mapRef={mapRef}
-          historyMode={historyOpen && historyReady}
-          analysis={historyOpen && historyReady ? analysis : null}
+          resolvedTheme={resolvedTheme}
+          hudInsets={hudInsets}
+          historyMode={Boolean(selectedKey && analysis)}
+          analysis={selectedKey && analysis ? analysis : null}
           selectedTimelineId={urlState.selectedId}
           onTimelineSelect={onMapTimelineSelect}
           mobileLayout={isMobile}
@@ -538,20 +618,18 @@ export function TrackerApp() {
         {isMobile ? (
           <BottomSheet
             ref={sheetRef}
-            title={panelTitle}
+            sheetRef={sheetOuterRef}
             barPeek={sheetPeek}
-            mock={mock}
-            onFitAll={() => mapRef.current?.fitAll()}
-            onHeightChange={(px) => setMobileSheetHeightPx(px)}
+            onHeightChange={(px) => onSheetHeightChange(px)}
           >
             {authBanner}
-            {historyPanel ?? overviewPanel}
+            {panelBody}
           </BottomSheet>
         ) : (
           <div className="flex h-full items-start justify-start p-4 pt-[4.5rem]">
-            <FloatingPanel className="max-h-[calc(100dvh-5.5rem)]">
+            <FloatingPanel ref={panelRef} phase={panelPhase}>
               {authBanner}
-              {historyPanel ?? overviewPanel}
+              {panelBody}
             </FloatingPanel>
           </div>
         )}
