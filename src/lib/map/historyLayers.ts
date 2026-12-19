@@ -7,6 +7,12 @@ import { MAP_LABEL_FONT, MAP_LABEL_FONT_BOLD } from "@/lib/map/fonts";
 import type { MapThemeColors } from "@/lib/map/mapColors";
 import { whenStyleReady } from "@/lib/map/mapStyleReady";
 import type { ResolvedMapTheme } from "@/lib/map/style";
+import {
+  registerTripArrowImage,
+  tripsArrowsIconOpacity,
+  tripsArrowsIconSize,
+  tripsArrowsLayerLayout,
+} from "@/lib/map/tripArrow";
 
 export type HistoryGeo = {
   hotspots: GeoJSON.FeatureCollection;
@@ -36,56 +42,12 @@ function thermalHeatmapColor(): ExpressionSpecification {
   ];
 }
 
-function drawChevron(
-  ctx: CanvasRenderingContext2D,
-  size: number,
-  fill: string,
-  stroke: string,
-): void {
-  const cx = size / 2;
-  ctx.lineJoin = "round";
-  ctx.lineCap = "round";
-  ctx.beginPath();
-  ctx.moveTo(cx, 3);
-  ctx.lineTo(size - 4, size - 8);
-  ctx.lineTo(cx, size - 12);
-  ctx.lineTo(4, size - 8);
-  ctx.closePath();
-  ctx.strokeStyle = stroke;
-  ctx.lineWidth = 3.2;
-  ctx.stroke();
-  ctx.fillStyle = fill;
-  ctx.fill();
-}
-
-function ensureTripArrowImage(map: MapLibreMap, theme: ResolvedMapTheme): void {
-  if (map.hasImage(TRIP_ARROW_IMAGE)) {
-    map.removeImage(TRIP_ARROW_IMAGE);
-  }
-  const size = 28;
-  const pixelRatio = 2;
-  const canvas = document.createElement("canvas");
-  canvas.width = size * pixelRatio;
-  canvas.height = size * pixelRatio;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  ctx.scale(pixelRatio, pixelRatio);
-  ctx.clearRect(0, 0, size, size);
-  if (theme === "light") {
-    drawChevron(ctx, size, "#FFFFFF", "#0F766E");
-  } else {
-    drawChevron(ctx, size, "#E0F2FE", "#0F172A");
-  }
-  const imageData = ctx.getImageData(0, 0, size * pixelRatio, size * pixelRatio);
-  map.addImage(TRIP_ARROW_IMAGE, imageData, { pixelRatio });
-}
-
 function addHistoryLayers(
   map: MapLibreMap,
   colors: MapThemeColors,
   theme: ResolvedMapTheme,
 ): void {
-  ensureTripArrowImage(map, theme);
+  registerTripArrowImage(map, theme);
 
   if (!map.getSource(SOURCE.hotspots)) {
     map.addSource(SOURCE.hotspots, {
@@ -195,40 +157,12 @@ function addHistoryLayers(
       type: "symbol",
       source: SOURCE.trips,
       layout: {
-        "symbol-placement": "line",
-        "symbol-spacing": 70,
+        ...tripsArrowsLayerLayout,
         "icon-image": TRIP_ARROW_IMAGE,
-        "icon-size": [
-          "interpolate",
-          ["linear"],
-          ["get", "lineOpacity"],
-          0.22,
-          0.55,
-          0.38,
-          0.62,
-          0.92,
-          0.82,
-          0.95,
-          0.88,
-        ],
-        "icon-allow-overlap": true,
-        "icon-ignore-placement": true,
-        "icon-rotation-alignment": "map",
+        "icon-size": tripsArrowsIconSize,
       },
       paint: {
-        "icon-opacity": [
-          "interpolate",
-          ["linear"],
-          ["get", "lineOpacity"],
-          0.22,
-          0.5,
-          0.38,
-          0.58,
-          0.92,
-          0.9,
-          0.95,
-          0.95,
-        ],
+        "icon-opacity": tripsArrowsIconOpacity,
       },
     });
   }
