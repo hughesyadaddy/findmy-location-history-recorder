@@ -1,0 +1,43 @@
+/**
+ * Sea Trials C2 Nautical dark palette — single source of truth for rebuild UI.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --c2-abyss: #06101f;
+  --c2-navy: #11264a;
+  --c2-harbor: #153b67;
+  --c2-deep: #052b3d;
+  --c2-midwater: #0b1d38;
+  --c2-trench: #0a1a30;
+  --c2-shade: #030a18;
+  /** Button fill only — never use as text color. */
+  --c2-petrol: #007785;
+
+  /* Ink */
+  --c2-paper: #e9f1fc;
+  --c2-lead: rgb(233 241 252 / 0.85);
+  --c2-muted: rgb(233 241 252 / 0.68);
+
+  /* Accents */
+  --c2-sea-glass: #2bd4c8;
+  --c2-sea-glass-hover: #5fe0d6;
+  --c2-sea-glass-soft: #7fd8d3;
+  --c2-sky: #5b9bff;
+  --c2-amber: #ffb938;
+  --c2-green: #2e9e5b;
+  --c2-green-ink: #3ccf7f;
+
+  /* Borders */
+  --c2-border: rgb(233 241 252 / 0.12);
+  --c2-border-strong: rgb(233 241 252 / 0.16);
+
+  /* Semantic aliases */
+  --c2-bg: var(--c2-abyss);
+  --c2-surface: var(--c2-midwater);
+  --c2-map-fallback: var(--c2-deep);
+
+  --font-display: var(--font-plus-jakarta), system-ui, sans-serif;
+  --font-sans: var(--font-inter), system-ui, sans-serif;
+}

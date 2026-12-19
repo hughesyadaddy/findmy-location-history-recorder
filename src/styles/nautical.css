@@ -1,0 +1,155 @@
+/* Sea Trials C2 Nautical — reusable utility classes */
+
+.c2-root {
+  background: var(--c2-bg);
+  color: var(--c2-paper);
+  font-family: var(--font-sans);
+}
+
+.c2-display {
+  font-family: var(--font-display);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.c2-glass-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.625rem 1rem;
+  border-radius: 9999px;
+  border: 1px solid var(--c2-border);
+  background: linear-gradient(
+    180deg,
+    rgb(17 38 74 / 0.55),
+    rgb(6 16 31 / 0.42)
+  );
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  box-shadow: 0 8px 32px rgb(3 10 24 / 0.45);
+}
+
+.c2-card {
+  border-radius: 1rem;
+  border: 1px solid var(--c2-border);
+  background: linear-gradient(
+    180deg,
+    rgb(21 59 103 / 0.45),
+    rgb(6 16 31 / 0.35)
+  );
+  padding: 1rem 1.125rem;
+}
+
+.c2-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border-radius: 9999px;
+  padding: 0.2rem 0.55rem;
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--c2-deep);
+  background: var(--c2-sea-glass-soft);
+}
+
+.c2-segmented {
+  display: inline-flex;
+  padding: 0.2rem;
+  border-radius: 9999px;
+  border: 1px solid var(--c2-border);
+  background: rgb(10 26 48 / 0.75);
+}
+
+.c2-segmented button {
+  border-radius: 9999px;
+  padding: 0.4rem 0.85rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--c2-muted);
+  transition:
+    color 0.15s ease,
+    background 0.15s ease;
+}
+
+.c2-segmented button[aria-pressed="true"] {
+  color: var(--c2-paper);
+  background: var(--c2-harbor);
+}
+
+.c2-timeline {
+  position: relative;
+  padding-left: 1.25rem;
+}
+
+.c2-timeline::before {
+  content: "";
+  position: absolute;
+  left: 0.35rem;
+  top: 0.25rem;
+  bottom: 0.25rem;
+  width: 1px;
+  background: var(--c2-border-strong);
+}
+
+.c2-timeline-dot {
+  position: absolute;
+  left: 0;
+  top: 0.35rem;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 9999px;
+  background: var(--c2-sea-glass);
+  box-shadow: 0 0 0 3px rgb(43 212 200 / 0.25);
+}
+
+.c2-input {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.625rem 0.875rem;
+  font-size: max(16px, 1rem);
+  border-radius: 0.75rem;
+  border: 1px solid var(--c2-border);
+  background: rgb(11 29 56 / 0.85);
+  color: var(--c2-paper);
+  outline: none;
+}
+
+.c2-input:focus-visible {
+  border-color: var(--c2-sky);
+  box-shadow: 0 0 0 3px rgb(91 155 255 / 0.28);
+}
+
+.c2-btn-petrol {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.5rem;
+  padding: 0.5rem 1rem;
+  border-radius: 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--c2-paper);
+  background: var(--c2-petrol);
+  border: none;
+}
+
+.c2-btn-petrol:disabled {
+  opacity: 0.5;
+}
+
+.c2-selected-ring {
+  box-shadow: 0 0 0 2px var(--c2-amber);
+}
+
+#c2-map-container {
+  touch-action: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .c2-segmented button {
+    transition: none;
+  }
+}

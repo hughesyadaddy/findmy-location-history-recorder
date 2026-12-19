@@ -1,13 +1,28 @@
 import type { Metadata, Viewport } from "next";
+import { Inter, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
-import { MobileDocumentEffects } from "@/components/layout/MobileDocumentEffects";
 import { getBasePath } from "@/lib/config";
+
+const plusJakarta = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  weight: ["800"],
+  variable: "--font-plus-jakarta",
+  display: "swap",
+});
+
+const inter = Inter({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-inter",
+  display: "swap",
+});
 
 const basePath = getBasePath();
 
 export const metadata: Metadata = {
   title: "Find My Tracker",
-  description: "Live map and location history for shared Find My contacts",
+  description:
+    "Sea Trials C2 nautical live map and location history for shared Find My contacts",
   manifest: `${basePath}/manifest.webmanifest`,
   icons: {
     icon: `${basePath}/icons/icon-192.png`,
@@ -16,15 +31,13 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     title: "Find My Tracker",
-    statusBarStyle: "default",
+    statusBarStyle: "black-translucent",
   },
 };
 
 export const viewport: Viewport = {
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f4f4f5" },
-    { media: "(prefers-color-scheme: dark)", color: "#09090b" },
-  ],
+  themeColor: "#06101F",
+  colorScheme: "dark",
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,
@@ -38,11 +51,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="fmt-root">
-      <body className="fmt-body antialiased">
-        <MobileDocumentEffects />
-        {children}
-      </body>
+    <html
+      lang="en"
+      className={`c2-html dark ${plusJakarta.variable} ${inter.variable}`}
+    >
+      <body className="c2-body c2-root antialiased">{children}</body>
     </html>
   );
 }
