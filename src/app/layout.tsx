@@ -28,7 +28,7 @@ const themeBootScript = `
 }catch(e){}})();
 `;
 
-const BRAND_TITLE = "Kilroy the Creeper - FindMy Location History";
+const BRAND_TITLE = "Kilroy the Creeper - FindMy Location History Recorder";
 
 export const metadata: Metadata = {
   title: BRAND_TITLE,

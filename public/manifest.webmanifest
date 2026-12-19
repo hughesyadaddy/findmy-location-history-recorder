@@ -1,7 +1,7 @@
 {
-  "name": "Kilroy the Creeper - FindMy Location History",
+  "name": "Kilroy the Creeper - FindMy Location History Recorder",
   "short_name": "Kilroy",
-  "description": "Live map and history for shared Find My locations",
+  "description": "Have you ever wondered what your friends do after you go to bed? Self-hosted Apple Find My location history map & timeline.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#06101F",
