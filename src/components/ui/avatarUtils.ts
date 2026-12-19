@@ -1,8 +1,16 @@
+function mimeForBase64Face(data: string): string {
+  if (data.startsWith("iVBOR")) return "image/png";
+  if (data.startsWith("/9j/")) return "image/jpeg";
+  if (data.startsWith("UklGR")) return "image/webp";
+  if (data.startsWith("R0lGOD")) return "image/gif";
+  return "image/png";
+}
+
 export function faceDataUrl(face?: string | null): string | null {
   if (!face?.trim()) return null;
   const trimmed = face.trim();
   if (trimmed.startsWith("data:")) return trimmed;
-  return `data:image/jpeg;base64,${trimmed}`;
+  return `data:${mimeForBase64Face(trimmed)};base64,${trimmed}`;
 }
 
 export function initialsFromName(name: string): string {

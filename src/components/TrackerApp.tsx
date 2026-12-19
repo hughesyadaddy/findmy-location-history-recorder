@@ -16,7 +16,9 @@ import { useHudInsets } from "@/hooks/useHudInsets";
 import { useIsMobile } from "@/hooks/useMediaQuery";
 import { useTheme } from "@/hooks/useTheme";
 import { useUrlState } from "@/hooks/useUrlState";
+import { shouldShowPersonHistorySkeleton } from "@/components/personPanelState";
 import {
+  ApiError,
   AuthExpiredError,
   getAuthUrls,
   registerAuthExpiryListener,
@@ -30,6 +32,7 @@ import {
   savePlaceOverride,
 } from "@/lib/api/places";
 import {
+  buildPeopleSummaries,
   deviceKey,
   displayName,
   fetchLastLocations,
@@ -77,30 +80,7 @@ async function loadPeopleSummaries(): Promise<PersonSummary[]> {
     fetchPeopleList(),
     fetchLastLocations(),
   ]);
-  const lastByKey = new Map<string, RecorderLocation>();
-  for (const loc of lastRows) {
-    if (loc.device !== DEVICE_NAME) continue;
-    lastByKey.set(deviceKey(loc.username, loc.device), loc);
-  }
-  const keySet = new Set<string>(keys);
-  for (const k of lastByKey.keys()) keySet.add(k);
-
-  const summaries: PersonSummary[] = [];
-  for (const key of keySet) {
-    const { user, device } = parseDeviceKey(key);
-    const last = lastByKey.get(key) ?? null;
-    summaries.push({
-      key,
-      username: user,
-      device,
-      displayName: last ? displayName(last) : user,
-      last,
-      face: last?.face ?? null,
-    });
-  }
-  return summaries.sort((a, b) =>
-    a.displayName.localeCompare(b.displayName),
-  );
+  return buildPeopleSummaries(keys, lastRows);
 }
 
 function mergeLastIntoPeople(
@@ -124,6 +104,27 @@ function mergeLastIntoPeople(
   }
   return Array.from(map.values()).sort((a, b) =>
     a.displayName.localeCompare(b.displayName),
+  );
+}
+
+function PersonHistoryError({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="space-y-3 p-4" role="alert">
+      <p className="text-sm text-[var(--c2-text-muted)]">{message}</p>
+      <button
+        type="button"
+        className="c2-btn c2-btn-primary text-sm"
+        onClick={onRetry}
+      >
+        Retry
+      </button>
+    </div>
   );
 }
 
@@ -170,6 +171,8 @@ export function TrackerApp() {
     [],
   );
   const [historyReady, setHistoryReady] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyRetryToken, setHistoryRetryToken] = useState(0);
   const [historyFetching, setHistoryFetching] = useState(false);
   const [stopPlaces, setStopPlaces] = useState<Record<string, StopPlaceResult>>(
     {},
@@ -327,7 +330,9 @@ export function TrackerApp() {
         setRosterReady(true);
         return [];
       }
-      throw err;
+      console.error("refreshPeople failed", err);
+      setRosterReady(true);
+      return [];
     }
   }, []);
 
@@ -421,6 +426,7 @@ export function TrackerApp() {
         setStopPlaces({});
         setHistoryReady(false);
         setHistoryFetching(false);
+        setHistoryError(null);
         historyPersonRef.current = null;
       }
       return;
@@ -432,10 +438,12 @@ export function TrackerApp() {
       setHistoryLocations([]);
       setStopPlaces({});
       setHistoryReady(false);
+      setHistoryError(null);
     }
 
     let cancelled = false;
     setHistoryFetching(true);
+    setHistoryError(null);
 
     const { user, device } = parseDeviceKey(selectedKey);
     const rangeWindow = resolveDateRange({
@@ -471,8 +479,15 @@ export function TrackerApp() {
         const resolved = await resolveStopPlaces(user, nextAnalysis.stops);
         if (cancelled) return;
         setStopPlaces(mapPlacesByStopId(nextAnalysis.stops, resolved));
-      } catch {
+      } catch (err) {
         if (!cancelled && historyPersonRef.current === selectedKey) {
+          if (!(err instanceof AuthExpiredError)) {
+            const message =
+              err instanceof ApiError
+                ? err.message
+                : "Could not load location history.";
+            setHistoryError(message);
+          }
           setAnalysis(null);
           setHistoryLocations([]);
           setStopPlaces({});
@@ -495,6 +510,7 @@ export function TrackerApp() {
     urlState.from,
     urlState.range,
     urlState.to,
+    historyRetryToken,
   ]);
 
   useEffect(() => {
@@ -631,9 +647,19 @@ export function TrackerApp() {
     return analysis.stops.find((s) => s.id === urlState.selectedId) ?? null;
   }, [analysis, urlState.selectedId]);
 
-  const showPersonSkeleton =
-    Boolean(selectedKey) &&
-    (!rosterReady || (historyOpen && (!analysis || !historyReady)));
+  const showPersonSkeleton = shouldShowPersonHistorySkeleton({
+    selectedKey,
+    rosterReady,
+    historyOpen,
+    historyReady,
+    historyError,
+  });
+
+  const retryHistory = useCallback(() => {
+    setHistoryReady(false);
+    setHistoryError(null);
+    setHistoryRetryToken((t) => t + 1);
+  }, []);
 
   const historyPanel =
     selectedPerson &&
@@ -672,6 +698,8 @@ export function TrackerApp() {
 
   const panelBody = showPersonSkeleton ? (
     <PersonHistorySkeleton />
+  ) : historyError && selectedKey ? (
+    <PersonHistoryError message={historyError} onRetry={retryHistory} />
   ) : (
     historyPanel ?? (
       <PeopleList

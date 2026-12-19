@@ -83,8 +83,7 @@ function redirectPointsToAuth(response: Response): boolean {
 function looksLikeAuthHtml(contentType: string | null, requestUrl: string): boolean {
   if (!isApiPath(requestUrl)) return false;
   if (!contentType) return false;
-  const ct = contentType.toLowerCase();
-  return ct.includes("text/html") || ct.includes("text/plain");
+  return contentType.toLowerCase().includes("text/html");
 }
 
 /**

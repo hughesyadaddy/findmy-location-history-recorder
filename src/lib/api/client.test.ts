@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   apiFetchJson,
+  ApiError,
   AuthExpiredError,
   registerAuthExpiryListener,
 } from "@/lib/api/client";
@@ -28,6 +29,30 @@ describe("api client", () => {
       AuthExpiredError,
     );
     expect(listener).toHaveBeenCalled();
+    off();
+  });
+
+  it("throws ApiError on 416 plain text, not AuthExpiredError", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          new Response("user and device are required", {
+            status: 416,
+            headers: { "content-type": "text/plain; charset=utf-8" },
+          }),
+        ),
+      ),
+    );
+    const listener = vi.fn();
+    const off = registerAuthExpiryListener(listener);
+    await expect(apiFetchJson("/api/0/locations")).rejects.toBeInstanceOf(
+      ApiError,
+    );
+    await expect(apiFetchJson("/api/0/locations")).rejects.not.toBeInstanceOf(
+      AuthExpiredError,
+    );
+    expect(listener).not.toHaveBeenCalled();
     off();
   });
 
