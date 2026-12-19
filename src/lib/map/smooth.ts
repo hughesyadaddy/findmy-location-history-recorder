@@ -1,5 +1,10 @@
 export type LngLat = [number, number];
 
+export type SmoothLineOptions = {
+  /** Fan overlapping trips that share the same chord (0 = first trip). */
+  fanIndex?: number;
+};
+
 /** Catmull–Rom sample between p1 and p2 with phantom endpoints p0, p3. */
 function catmullRom(
   p0: LngLat,
@@ -36,17 +41,29 @@ function dedupeConsecutive(coords: LngLat[]): LngLat[] {
   return out;
 }
 
-/** Gentle arc for two-point segments (gaps or very short trips). */
-function smoothTwoPoint(
+/** Lateral offset sign follows travel direction (A→B vs B→A bends opposite ways). */
+function chordBendMagnitude(len: number): number {
+  const fraction = Math.min(0.12, Math.max(0.08, 0.1));
+  return Math.min(len * fraction, len * 0.12);
+}
+
+/**
+ * Gentle quadratic Bezier arc for two-point (or collapsed) segments.
+ * Curvature is perpendicular to the chord; reversed endpoints flip the bend side.
+ */
+export function smoothTwoPointArc(
   a: LngLat,
   b: LngLat,
   segments: number,
+  options: SmoothLineOptions = {},
 ): LngLat[] {
   const mid: LngLat = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
   const len = Math.hypot(dx, dy) || 1;
-  const bend = Math.min(0.15, len * 0.08);
+  const fanIndex = options.fanIndex ?? 0;
+  const fanSpread = fanIndex * len * 0.018;
+  const bend = chordBendMagnitude(len) + fanSpread;
   const control: LngLat = [
     mid[0] - (dy / len) * bend,
     mid[1] + (dx / len) * bend,
@@ -64,6 +81,24 @@ function smoothTwoPoint(
   return dedupeConsecutive(out);
 }
 
+/** True when intermediate vertices lie almost on the chord (sparse / collinear). */
+export function coordinatesNearlyCollinear(points: LngLat[]): boolean {
+  if (points.length <= 2) return true;
+  const a = points[0]!;
+  const b = points[points.length - 1]!;
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-9) return true;
+  for (let i = 1; i < points.length - 1; i++) {
+    const px = points[i]![0] - a[0];
+    const py = points[i]![1] - a[1];
+    const cross = Math.abs(px * dy - py * dx) / len;
+    if (cross > 2e-5) return false;
+  }
+  return true;
+}
+
 /**
  * Smooth polyline through anchors using Catmull–Rom / cubic interpolation.
  * Passes through every input vertex without sharp zig-zags.
@@ -71,10 +106,16 @@ function smoothTwoPoint(
 export function smoothLineCoordinates(
   points: LngLat[],
   segmentsPerSpan = 8,
+  options: SmoothLineOptions = {},
 ): LngLat[] {
   if (points.length <= 1) return [...points];
-  if (points.length === 2) {
-    return smoothTwoPoint(points[0]!, points[1]!, segmentsPerSpan);
+  if (points.length === 2 || coordinatesNearlyCollinear(points)) {
+    return smoothTwoPointArc(
+      points[0]!,
+      points[points.length - 1]!,
+      segmentsPerSpan,
+      options,
+    );
   }
 
   const out: LngLat[] = [];

@@ -14,7 +14,10 @@ import {
   stopLabelPriority,
   tripRecencyStyle,
 } from "@/lib/map/labels";
-import { smoothLineCoordinates } from "@/lib/map/smooth";
+import {
+  coordinatesNearlyCollinear,
+  smoothLineCoordinates,
+} from "@/lib/map/smooth";
 
 export { C2_SKY as TRIP_LINE_COLOR };
 
@@ -228,6 +231,12 @@ function anchorTripToStops(
   return coords;
 }
 
+function tripCorridorKey(a: [number, number], b: [number, number]): string {
+  const p1 = `${a[0].toFixed(5)},${a[1].toFixed(5)}`;
+  const p2 = `${b[0].toFixed(5)},${b[1].toFixed(5)}`;
+  return p1 < p2 ? `${p1}|${p2}` : `${p2}|${p1}`;
+}
+
 export function buildTripsGeoJson(
   trips: TripSegment[],
   locations: RecorderLocation[],
@@ -242,11 +251,26 @@ export function buildTripsGeoJson(
     ranked.map((t, i) => [t.id, i] as const),
   );
   const features: GeoJSON.Feature<GeoJSON.LineString>[] = [];
+  const corridorFan = new Map<string, number>();
   for (const trip of trips) {
     const raw = tripCoordinates(trip, locations);
     const anchored = anchorTripToStops(raw, trip, sortedStops, gaps);
     if (anchored.length < 2) continue;
-    const coordinates = smoothLineCoordinates(anchored);
+    const start = anchored[0]!;
+    const end = anchored[anchored.length - 1]!;
+    const sparseArc =
+      anchored.length === 2 || coordinatesNearlyCollinear(anchored);
+    const fanIndex = sparseArc
+      ? (() => {
+          const key = tripCorridorKey(start, end);
+          const index = corridorFan.get(key) ?? 0;
+          corridorFan.set(key, index + 1);
+          return index;
+        })()
+      : 0;
+    const coordinates = smoothLineCoordinates(anchored, 8, {
+      fanIndex: sparseArc ? fanIndex : 0,
+    });
     const selected = trip.id === selectedId;
     const recencyRank = recencyRankById.get(trip.id) ?? 0;
     const { lineOpacity, lineWidth } = tripRecencyStyle(
@@ -312,10 +336,13 @@ export function buildGapsGeoJson(
   const features: GeoJSON.Feature<GeoJSON.LineString>[] = [];
   for (const gap of gaps) {
     if (gap.movedM <= GAP_DRAW_MIN_M) continue;
-    const coordinates = smoothLineCoordinates([
-      [gap.fromLon, gap.fromLat],
-      [gap.toLon, gap.toLat],
-    ]);
+    const coordinates = smoothLineCoordinates(
+      [
+        [gap.fromLon, gap.fromLat],
+        [gap.toLon, gap.toLat],
+      ],
+      8,
+    );
     features.push({
       type: "Feature",
       properties: {

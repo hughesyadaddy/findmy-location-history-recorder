@@ -29,6 +29,12 @@ import {
   syncHistoryGeoJson,
 } from "@/lib/map/historyLayers";
 import { mapColorsForTheme } from "@/lib/map/mapColors";
+import { applyBasemapTone } from "@/lib/map/basemapTone";
+import {
+  captureMapCamera,
+  restoreMapCamera,
+  whenStyleReady,
+} from "@/lib/map/mapStyleReady";
 import { resolveBasemapStyle } from "@/lib/map/style";
 
 function personKey(loc: RecorderLocation): string {
@@ -362,11 +368,12 @@ export function TrackerMap({
     }, [mapColors.route]);
 
     const themeOnMapRef = useRef<typeof resolvedTheme | null>(null);
+    const initialThemeRef = useRef(resolvedTheme);
 
     useEffect(() => {
       if (!containerRef.current || mapInstance.current) return;
       let cancelled = false;
-      void createMap(containerRef.current, resolvedTheme).then((map) => {
+      void createMap(containerRef.current, initialThemeRef.current).then((map) => {
         if (cancelled) {
           map.remove();
           return;
@@ -385,7 +392,8 @@ export function TrackerMap({
           }
         });
         syncZoom();
-        themeOnMapRef.current = resolvedTheme;
+        themeOnMapRef.current = initialThemeRef.current;
+        applyBasemapTone(map, initialThemeRef.current);
       });
       return () => {
         cancelled = true;
@@ -406,7 +414,7 @@ export function TrackerMap({
         }
         if (window.__FMT_MAP_DEBUG__) delete window.__FMT_MAP_DEBUG__;
       };
-    }, [installDebugHook, resolvedTheme]);
+    }, [installDebugHook]);
 
     const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => {
@@ -442,6 +450,7 @@ export function TrackerMap({
         map,
         { hotspots, stops, trips, gaps, breadcrumbs },
         mapColors,
+        resolvedTheme,
       );
       installDebugHook(map);
     }, [
@@ -454,6 +463,7 @@ export function TrackerMap({
       selectedTimelineId,
       hoveredStopId,
       stopPlaceNames,
+      resolvedTheme,
     ]);
 
     useEffect(() => {
@@ -461,13 +471,14 @@ export function TrackerMap({
       if (!map || !mapReady) return;
       if (themeOnMapRef.current === resolvedTheme) return;
       themeOnMapRef.current = resolvedTheme;
+      const camera = captureMapCamera(map);
       const style = resolveBasemapStyle(resolvedTheme);
       map.setStyle(style, { diff: false });
-      map.once("style.load", () => {
-        map.once("idle", () => {
-          pushHistoryToMap();
-          installDebugHook(map);
-        });
+      return whenStyleReady(map, () => {
+        restoreMapCamera(map, camera);
+        applyBasemapTone(map, resolvedTheme);
+        pushHistoryToMap();
+        installDebugHook(map);
       });
     }, [resolvedTheme, mapReady, pushHistoryToMap, installDebugHook]);
 
@@ -544,6 +555,7 @@ export function TrackerMap({
       buildStopAvatarEl,
       historyMode,
       mapReady,
+      resolvedTheme,
     ]);
 
     useEffect(() => {
@@ -996,6 +1008,7 @@ export function TrackerMap({
       upsertMarker,
       updatePinEl,
       clusterZoom,
+      mapColors,
     ]);
 
     return (
