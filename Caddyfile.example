@@ -22,10 +22,9 @@
 		reverse_proxy recorder:{$OTR_PORT:8083}
 	}
 
-	# Optional: uncomment when you run a Places reverse-geocoding backend
-	# handle @places {
-	# 	reverse_proxy places:8080
-	# }
+	handle @places {
+		reverse_proxy places:8090
+	}
 
 	# Stock Recorder UI (handy while debugging MQTT)
 	handle_path /map* {

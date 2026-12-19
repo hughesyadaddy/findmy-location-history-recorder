@@ -29,7 +29,8 @@ Under the hood it’s a modern web map on top of **[OwnTracks Recorder](https://
 | **MQTT** | A tiny “post office” for live updates. **Eclipse Mosquitto** is the post office building; username + password are the mailbox key. |
 | **[OwnTracks Recorder](https://github.com/owntracks/recorder)** | The filing cabinet that remembers everywhere everyone has been and serves the map data. |
 | **This repo (Kilroy’s face)** | The pretty map UI you’ll actually want to stare at. |
-| **Docker** | A lunchbox that runs Mosquitto + Recorder + the web server together so you don’t install a dozen things by hand. |
+| **Places service** | Kilroy’s memory for **custom place names** (click a stop, rename “that alley” → “Taco Bell”) and optional **AI guesses** for Home / Work / Gym — stored in `./data/places/`. |
+| **Docker** | A lunchbox that runs Mosquitto + Recorder + Places + the web server together so you don’t install a dozen things by hand. |
 | **`.env` file** | A secret settings note on your computer (passwords, IP address). **Never** upload it to GitHub — Kilroy can keep secrets; GitHub cannot. |
 | **LAN IP address** | Your computer’s “house number” on your home Wi‑Fi (looks like `192.168.1.23`). FindMySync+ needs it so your Mac can find the server on your network. |
 | **Terminal** | The little command window on your Mac where you type instructions — **Cmd + Space**, type `Terminal`, press **Enter**. (Yes, the black box. Kilroy lives there now.) |
@@ -176,9 +177,26 @@ Real pins come after Step 4. Mock mode is Kilroy’s dress rehearsal — no MQTT
 | --- | --- | --- |
 | `mosquitto` | MQTT post office | `MQTT_PORT` (default **1883**) |
 | `recorder` | OwnTracks Recorder storage + API | internal only (browser talks via Caddy) |
-| `web` | Caddy serves the map + proxies `/api/*` and `/ws/*` | `CADDY_PORT` (default **8080**) |
+| `web` | Caddy serves the map + proxies `/api/*`, `/ws/*`, and `/places-api/*` | `CADDY_PORT` (default **8080**) |
+| `places` | Place overrides + geocoding + optional AI labels | internal (via Caddy) |
 
-History files land in `./data/` on disk (git-ignored). Backup that folder if you care about the timeline.
+History files land in `./data/recorder/`; your edited place names live in `./data/places/places.db` (git-ignored). Backup `./data/` if you care about the timeline **and** Kilroy’s nicknames.
+
+### Place names & optional AI labeling (built in)
+
+**Click-to-edit:** On the map timeline, fix a stop’s name or category (Home, Gym, whatever). Kilroy saves it in `./data/places/places.db`. Next time someone parks within ~100 m, that name wins automatically — no re-typing, no “mystery pin #7.” Your manual labels **always** beat AI and raw geocoding. Kilroy respects boundaries (the consent kind and the radius kind).
+
+**Optional AI auto-labeling:** Want Kilroy to *suggest* Home vs Work vs Gym from visit patterns? Drop an API key in `.env`:
+
+```bash
+AI_API_KEY=sk-your-key-here
+AI_BASE_URL=https://api.openai.com/v1   # or OpenRouter, xAI, Ollama, etc.
+AI_MODEL=gpt-4o-mini
+```
+
+Leave `AI_API_KEY` **blank** and everything still works — you get OpenStreetMap geocoding + your manual edits. AI only sees **anonymized visit stats** (counts, rough times), never personal names. Set `AI_AUTO_LABEL=false` if you added a key but want to turn auto-guessing off.
+
+After changing AI settings: `docker compose up -d --build places` (or restart the whole stack).
 
 Debug view (stock Recorder UI): [http://localhost:8080/map](http://localhost:8080/map)
 

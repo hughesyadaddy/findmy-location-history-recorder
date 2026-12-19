@@ -41,6 +41,24 @@ services:
     depends_on:
       - mosquitto
 
+  places:
+    build:
+      context: ./docker/places
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.openai.com/v1}
+      AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
+      AI_AUTO_LABEL: ${AI_AUTO_LABEL:-}
+      PLACES_USER_AGENT: ${PLACES_USER_AGENT:-KilroyPlaces/1.0 (self-hosted findmy-location-history-recorder)}
+    volumes:
+      - ./data/places:/data
+    expose:
+      - "8090"
+
   web:
     build:
       context: .
@@ -59,3 +77,4 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
     depends_on:
       - recorder
+      - places
