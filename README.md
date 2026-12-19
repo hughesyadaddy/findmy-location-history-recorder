@@ -1,6 +1,4 @@
-<p align="center">
-  <img src="public/icon-512.png" alt="Kilroy the Creeper" width="128" height="128" />
-</p>
+<p align="center"><img src="public/banner.png" alt="Kilroy the Creeper - FindMy Location History Recorder" width="100%" /></p>
 
 <h1 align="center">Kilroy the Creeper - FindMy Location History Recorder</h1>
 
