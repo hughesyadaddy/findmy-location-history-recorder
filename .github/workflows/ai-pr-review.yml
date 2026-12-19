@@ -1,0 +1,202 @@
+name: AI Review (advisory)
+
+# Advisory Opus/Sonnet review via scripts/ci/ai-review/review.py (canonical
+# VERSION 2026.11.08.1). Not a required check, but the review job fails when
+# checkout/diff/review cannot run (no silent green on errors). Each run posts
+# exactly one pull request review
+# (event COMMENT) with inline comments only — no issue comments.
+# Prompt, config, and helper scripts are checked out from TRUSTED_REF (main),
+# not from the PR head. Canonical copy: lokeylabs/sea_trials_universal.
+# Adapted for hughesyadaddy/findmy-location-history-recorder (public repo,
+# default branch main, no dev branch): reviews PRs into any base branch and
+# can be run by hand for PRs that were already open.
+#
+# Review runs at most once per PR (opened / reopened / ready_for_review only;
+# not on every push). Draft PRs are skipped until marked ready for review.
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number to review
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  review:
+    if: >-
+      github.event.action != 'synchronize'
+      && (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false)
+      && (github.event_name == 'workflow_dispatch'
+          || github.event.pull_request.head.repo.full_name == github.repository)
+    concurrency:
+      group: ai-review-${{ github.event.pull_request.number || inputs.pr_number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+      TRUSTED_REF: main
+      TRUSTED_DIR: .ai-review-trusted
+    steps:
+      - id: auth
+        name: Pick credential (skip quietly when none is configured)
+        env:
+          HAS_AI_KEY: ${{ secrets.AI_REVIEW_API_KEY != '' }}
+          HAS_AI_BASE: ${{ secrets.AI_REVIEW_BASE_URL != '' }}
+        run: |
+          echo "REVIEW_DIR=$RUNNER_TEMP/ai-review" >> "$GITHUB_ENV"
+          if [ "$HAS_AI_KEY" = true ] && [ "$HAS_AI_BASE" = true ]; then mode=litellm
+          else
+            mode=none
+            echo "::notice::AI review skipped: set repo secrets AI_REVIEW_API_KEY and AI_REVIEW_BASE_URL."
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+      - id: debounce
+        if: steps.auth.outputs.mode != 'none'
+        name: Wait out rapid pushes, then confirm the head is still current
+        timeout-minutes: 7
+        run: |
+          set -euo pipefail
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
+          if ! jq -e '.state == "open" and .draft == false' <<< "$pr" > /dev/null; then
+            echo "::notice::AI review skipped: the PR was closed or turned into a draft."
+            exit 0
+          fi
+          if [ "$(jq -r '.head.repo.full_name' <<< "$pr")" != "$GITHUB_REPOSITORY" ]; then
+            echo "::notice::AI review skipped: the PR head is from a fork."
+            exit 0
+          fi
+          # Resolve base and head from the live PR so manual runs work too.
+          echo "BASE_REF=$(jq -er '.base.ref' <<< "$pr")" >> "$GITHUB_ENV"
+          echo "HEAD_SHA=$(jq -er '.head.sha' <<< "$pr")" >> "$GITHUB_ENV"
+          echo "proceed=true" >> "$GITHUB_OUTPUT"
+
+      - id: head_checkout
+        if: steps.debounce.outputs.proceed == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          fetch-depth: 0
+          persist-credentials: true
+
+      - id: trusted_checkout
+        if: steps.debounce.outputs.proceed == 'true'
+        name: Check out prompt + helper scripts from main (trusted)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.TRUSTED_REF }}
+          path: ${{ env.TRUSTED_DIR }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/ai-review
+          sparse-checkout-cone-mode: true
+
+      - id: trusted
+        if: >-
+          steps.debounce.outputs.proceed == 'true'
+          && steps.head_checkout.outcome == 'success'
+          && steps.trusted_checkout.outcome == 'success'
+        name: Require canonical review.py on the trusted ref
+        run: |
+          if [ -f "$TRUSTED_DIR/scripts/ci/ai-review/review.py" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::AI review skipped: review.py is not on $TRUSTED_REF yet."
+          fi
+
+      - id: fetch_base
+        if: steps.trusted.outputs.ok == 'true'
+        name: Fetch the base branch for trusted rules
+        run: |
+          set -euo pipefail
+          # Uses credentials left by head_checkout (persist-credentials: true).
+          git fetch --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+          # review.py loads prompt/config/rules from origin/$TRUSTED_REF.
+          git fetch --no-tags origin "+refs/heads/$TRUSTED_REF:refs/remotes/origin/$TRUSTED_REF" || true
+
+      - id: inline_review
+        name: Inline review (review.py)
+        if: steps.trusted.outputs.ok == 'true' && steps.fetch_base.outcome == 'success'
+        working-directory: ${{ env.TRUSTED_DIR }}/scripts/ci/ai-review
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CHECKOUT_ROOT: ${{ github.workspace }}
+          AI_REVIEW_API_KEY: ${{ secrets.AI_REVIEW_API_KEY }}
+          AI_REVIEW_BASE_URL: ${{ secrets.AI_REVIEW_BASE_URL }}
+          REVIEW_MODEL: review-opus
+          REVIEW_MODEL_FALLBACK: review-sonnet
+        run: |
+          set -euo pipefail
+          python3 review.py --root "$CHECKOUT_ROOT"
+          review_status="$(grep -E '^status=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2- || true)"
+          if [ "$review_status" = "error" ]; then
+            echo "::error::AI review failed (see step summary for details)."
+            exit 1
+          fi
+
+  # resolve.py only (dedup / verify / sync / reply) — never posts a new PR review.
+  threads:
+    needs: review
+    if: >-
+      always()
+      && (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false)
+      && (github.event_name == 'workflow_dispatch'
+          || github.event.pull_request.head.repo.full_name == github.repository)
+    concurrency:
+      group: ai-review-threads-${{ github.event.pull_request.number || inputs.pr_number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      TRUSTED_REF: main
+      TRUSTED_DIR: .ai-review-trusted
+    steps:
+      - id: head_checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - id: trusted_checkout
+        name: Check out helper scripts from main (trusted)
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.TRUSTED_REF }}
+          path: ${{ env.TRUSTED_DIR }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/ai-review
+          sparse-checkout-cone-mode: true
+
+      - name: Maintain AI review threads (resolve.py)
+        if: >-
+          steps.head_checkout.outcome == 'success'
+          && steps.trusted_checkout.outcome == 'success'
+          && hashFiles('.ai-review-trusted/scripts/ci/ai-review/resolve.py') != ''
+        continue-on-error: true
+        working-directory: ${{ env.TRUSTED_DIR }}/scripts/ci/ai-review
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+          AI_REVIEW_API_KEY: ${{ secrets.AI_REVIEW_API_KEY }}
+          AI_REVIEW_BASE_URL: ${{ secrets.AI_REVIEW_BASE_URL }}
+          RESOLVE_MODEL: review-sonnet
+          RESOLVE_CONFIRM_MODEL: review-opus
+        run: python3 resolve.py --mode all --root "$GITHUB_WORKSPACE"
