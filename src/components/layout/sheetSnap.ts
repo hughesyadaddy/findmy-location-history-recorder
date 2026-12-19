@@ -2,10 +2,10 @@ import type { SheetSnap } from "@/types/contracts";
 
 export const SHEET_SNAP_STORAGE_KEY = "fmt-sheet-snap-v1";
 
-/** Visible chrome when bar snap: handle + title row (px, excluding safe-area). */
-export const BAR_CHROME_PX = 72;
+/** Visible chrome when bar snap: unified drag bar + peek row (px, excluding safe-area). */
+export const BAR_CHROME_PX = 48;
 
-export const SNAP_HALF_FRACTION = 0.46;
+export const SNAP_HALF_FRACTION = 0.49;
 export const SNAP_FULL_FRACTION = 0.9;
 
 const LEGACY_MINIMIZED = "minimized";

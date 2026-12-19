@@ -28,3 +28,18 @@ body.c2-body {
 .c2-mobile-chrome {
   touch-action: manipulation;
 }
+
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: max(16px, 1em);
+  }
+
+  button,
+  a[role="button"],
+  .c2-btn-petrol,
+  .c2-segmented button {
+    touch-action: manipulation;
+  }
+}

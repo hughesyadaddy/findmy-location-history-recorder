@@ -36,7 +36,7 @@ export function ProfileCard({
   const placeUnknown = !resolvedPlace;
 
   return (
-    <div className="c2-card m-3 !rounded-[30px] !p-4">
+    <div className="c2-card m-2 !rounded-[24px] !p-3 sm:m-3 sm:!rounded-[30px] sm:!p-4">
       <div className="flex items-start gap-3">
         <button
           type="button"

@@ -12,7 +12,7 @@ const SAFE = 34;
 describe("sheetSnap", () => {
   it("maps bar/half/full to expected heights", () => {
     expect(snapToHeightPx("bar", VH, SAFE)).toBe(barHeightPx(SAFE));
-    expect(snapToHeightPx("half", VH, SAFE)).toBeCloseTo(VH * 0.46, 4);
+    expect(snapToHeightPx("half", VH, SAFE)).toBeCloseTo(VH * 0.49, 4);
     expect(snapToHeightPx("full", VH, SAFE)).toBeCloseTo(VH * 0.9, 4);
   });
 

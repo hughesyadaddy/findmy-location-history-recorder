@@ -62,7 +62,7 @@ export function InlinePlaceName({
           value={value}
           onChange={(e) => setValue(e.target.value)}
           placeholder="Custom place name"
-          className="min-w-0 flex-1 rounded-lg border border-[var(--c2-border)] bg-[var(--c2-panel-strong)] px-2 py-1 text-sm text-[var(--c2-paper)] outline-none focus:border-[var(--c2-sky)]"
+          className="min-w-0 flex-1 rounded-lg border border-[var(--c2-border)] bg-[var(--c2-panel-strong)] px-2 py-1 text-base text-[var(--c2-paper)] sm:text-sm outline-none focus:border-[var(--c2-sky)]"
           onKeyDown={(e) => {
             if (e.key === "Enter") void commit();
             if (e.key === "Escape") cancel();
@@ -104,7 +104,7 @@ export function InlinePlaceName({
       disabled={disabled}
       aria-label={isUnknown ? "Name this place" : `Rename ${title}`}
     >
-      <span className="c2-display truncate text-sm text-[var(--c2-paper)]">
+      <span className="c2-display truncate text-base text-[var(--c2-paper)] sm:text-sm">
         {title}
       </span>
       {!disabled ? (

@@ -31,8 +31,14 @@ function readSafeAreaBottom(): number {
   return h;
 }
 
+export const BOTTOM_SHEET_SCROLL_PADDING_CLASS =
+  "pb-[max(1rem,env(safe-area-inset-bottom))]";
+
 export const BottomSheet = forwardRef<BottomSheetHandle, BottomSheetProps>(
-  function BottomSheet({ children, barPeek, onHeightChange, sheetRef }, ref) {
+  function BottomSheet(
+    { children, barPeek, barPeekContent, onHeightChange, sheetRef },
+    ref,
+  ) {
     const viewportH = useRef(800);
     const safeBottom = useRef(0);
     const [snap, setSnapState] = useState<SheetSnap>("half");
@@ -152,6 +158,13 @@ export const BottomSheet = forwardRef<BottomSheetHandle, BottomSheetProps>(
     };
 
     const expanded = isSheetExpanded(snap);
+    const peekLine =
+      barPeekContent ??
+      (barPeek?.trim() ? (
+        <span className="min-w-0 flex-1 truncate text-xs font-medium text-[var(--c2-sea-glass)]">
+          {barPeek}
+        </span>
+      ) : null);
 
     return (
       <div
@@ -171,46 +184,53 @@ export const BottomSheet = forwardRef<BottomSheetHandle, BottomSheetProps>(
           role="dialog"
           aria-label="Panel"
         >
-          <div className="shrink-0">
+          <div
+            className="flex min-h-[44px] shrink-0 items-center gap-2 px-3 py-1"
+            data-sheet-header
+          >
             <button
               type="button"
-              className="flex w-full cursor-grab touch-none justify-center py-2 active:cursor-grabbing"
+              className="flex min-h-[44px] min-w-0 flex-1 cursor-grab touch-none items-center gap-2 active:cursor-grabbing"
               style={{ touchAction: "none" }}
               aria-label="Drag to resize panel"
               onClick={onHandleClick}
               {...dragHandlers}
             >
               <span
-                className="h-1.5 w-12 rounded-full bg-[var(--c2-border-strong)]"
+                className="mx-auto h-1.5 w-10 shrink-0 rounded-full bg-[var(--c2-border-strong)] sm:mx-0"
                 aria-hidden
+                data-sheet-drag-pill
               />
+              {snap === "bar" ? (
+                <span
+                  className="flex min-w-0 flex-1 items-center gap-2"
+                  data-sheet-peek-line
+                >
+                  {peekLine}
+                </span>
+              ) : (
+                <span className="min-w-0 flex-1 sm:hidden" aria-hidden />
+              )}
             </button>
-            {snap === "bar" && barPeek?.trim() ? (
-              <p
-                className="truncate px-4 pb-2 text-xs font-medium text-[var(--c2-sea-glass)]"
-                data-sheet-peek-line
-              >
-                {barPeek}
-              </p>
-            ) : null}
-            <div className="flex justify-end px-3 pb-2">
-              <button
-                type="button"
-                className="shrink-0 rounded-lg border border-[var(--c2-border)] px-2 py-1 text-[11px] font-semibold text-[var(--c2-lead)]"
-                aria-expanded={expanded}
-                aria-label={expanded ? "Minimize panel" : "Expand panel"}
-                onClick={() => applySnap(expanded ? "bar" : "half")}
-              >
-                {expanded ? "▾" : "▴"}
-              </button>
-            </div>
+            <button
+              type="button"
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[var(--c2-border)] text-sm font-semibold text-[var(--c2-lead)]"
+              aria-expanded={expanded}
+              aria-label={expanded ? "Minimize panel" : "Expand panel"}
+              data-sheet-chevron
+              onClick={() => applySnap(expanded ? "bar" : "half")}
+            >
+              {expanded ? "▾" : "▴"}
+            </button>
           </div>
           <div
             className={clsx(
               "c2-phase-panel min-h-0 flex-1 overflow-y-auto overscroll-contain",
+              BOTTOM_SHEET_SCROLL_PADDING_CLASS,
               expanded ? "" : "hidden",
             )}
             data-phase="active"
+            data-sheet-scroll
             aria-hidden={!expanded}
           >
             {children}
