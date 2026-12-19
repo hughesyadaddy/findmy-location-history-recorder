@@ -1,0 +1,25 @@
+{
+  "trustedRef": "main",
+  "maxFindings": 8,
+  "models": {
+    "reviewPrimary": "review-opus",
+    "reviewFallback": "review-sonnet",
+    "resolvePrimary": "review-sonnet",
+    "resolveConfirm": "review-opus"
+  },
+  "rulePaths": ["AGENTS.md"],
+  "ruleGlobSuffix": ".mdc",
+  "ruleGlobDir": ".cursor/rules",
+  "promptPath": "scripts/ci/ai-review/prompt.md",
+  "fingerprintTag": "ai-review",
+  "reviewBots": ["github-actions", "github-actions[bot]"],
+  "ignoreDiffGlobs": [
+    "**/package-lock.json",
+    "**/pnpm-lock.yaml",
+    "**/yarn.lock",
+    "prisma/migrations/**",
+    "**/*.snap",
+    "**/playwright-report/**",
+    "**/test-results/**"
+  ]
+}
