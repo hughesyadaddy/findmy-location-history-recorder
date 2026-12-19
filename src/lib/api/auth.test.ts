@@ -34,6 +34,16 @@ describe("auth", () => {
     expect(responseIndicatesAuthExpired(rRedir, base)).toBe(true);
   });
 
+  it("does not treat plain-text API errors as auth expiry", () => {
+    const r416 = new Response("user and device are required", {
+      status: 416,
+      headers: { "content-type": "text/plain; charset=utf-8" },
+    });
+    expect(
+      responseIndicatesAuthExpired(r416, "https://h/api/0/locations"),
+    ).toBe(false);
+  });
+
   it("detects HTML responses on API paths", () => {
     const rHtml = new Response("<html>login</html>", {
       status: 200,

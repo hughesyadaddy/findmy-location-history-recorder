@@ -56,10 +56,10 @@ describe("recorder client", () => {
     vi.useRealTimers();
   });
 
-  it("POSTs to live recorder endpoints", async () => {
+  it("POSTs to live recorder endpoints and normalizes bare usernames", async () => {
     const fetchMock = vi.fn(() =>
       Promise.resolve(
-        new Response(JSON.stringify({ results: ["alice/findmy"] }), {
+        new Response(JSON.stringify({ results: ["alice-smith", "bob/findmy"] }), {
           status: 200,
           headers: { "content-type": "application/json" },
         }),
@@ -68,7 +68,7 @@ describe("recorder client", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const keys = await fetchPeopleList();
-    expect(keys).toEqual(["alice/findmy"]);
+    expect(keys).toEqual(["alice-smith/findmy", "bob/findmy"]);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toContain("/api/0/list");
     expect(init.method).toBe("POST");

@@ -7,7 +7,7 @@ import {
   mockFetchPeopleList,
   mockFetchPerson30DayLocations,
 } from "@/lib/mock/provider";
-import type { RecorderLocation } from "@/types/contracts";
+import type { PersonSummary, RecorderLocation } from "@/types/contracts";
 
 interface RecorderListResponse {
   results: string[];
@@ -39,11 +39,22 @@ function mockModeEnabled(): boolean {
   return isMockEnabled();
 }
 
+/** Normalize `/api/0/list` entries (bare username or `username/device`). */
+export function normalizeListDeviceKey(entry: string): string {
+  const trimmed = entry.trim();
+  if (!trimmed) return deviceKey("", DEVICE_NAME);
+  if (!trimmed.includes("/")) {
+    return deviceKey(trimmed, DEVICE_NAME);
+  }
+  const { user, device } = parseDeviceKey(trimmed);
+  return deviceKey(user, device);
+}
+
 /** POST /api/0/list → device keys (`username/device`). */
 export async function fetchPeopleList(): Promise<string[]> {
   if (mockModeEnabled()) return mockFetchPeopleList();
   const data = await apiPostForm<RecorderListResponse>("/api/0/list", {});
-  return data.results ?? [];
+  return (data.results ?? []).map(normalizeListDeviceKey);
 }
 
 export type FetchLastOptions = {
@@ -132,10 +143,67 @@ export function deviceKey(user: string, device: string): string {
 }
 
 export function parseDeviceKey(key: string): { user: string; device: string } {
-  const [user, device] = key.split("/");
-  return { user: user ?? "", device: device ?? "" };
+  const slash = key.indexOf("/");
+  if (slash < 0) {
+    return { user: key.trim(), device: DEVICE_NAME };
+  }
+  const user = key.slice(0, slash);
+  const device = key.slice(slash + 1).trim();
+  return { user, device: device || DEVICE_NAME };
+}
+
+/** Fallback roster label when Recorder card `name` is absent. */
+export function formatUsernameDisplayName(username: string): string {
+  const parts = username.split(/[-_]+/).filter(Boolean);
+  if (!parts.length) return username;
+  return parts
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(" ");
 }
 
 export function displayName(loc: RecorderLocation): string {
-  return loc.name?.trim() || loc.username;
+  const cardName = loc.name?.trim();
+  if (cardName) return cardName;
+  return formatUsernameDisplayName(loc.username);
+}
+
+/**
+ * Merge `/api/0/list` keys with `/api/0/last` rows without duplicate usernames.
+ */
+export function buildPeopleSummaries(
+  listKeys: string[],
+  lastRows: RecorderLocation[],
+): PersonSummary[] {
+  const lastByKey = new Map<string, RecorderLocation>();
+  const usernamesFromLast = new Set<string>();
+  for (const loc of lastRows) {
+    if (loc.device !== DEVICE_NAME) continue;
+    const key = deviceKey(loc.username, loc.device);
+    lastByKey.set(key, loc);
+    usernamesFromLast.add(loc.username);
+  }
+
+  const keySet = new Set<string>(lastByKey.keys());
+  for (const raw of listKeys) {
+    const normalized = normalizeListDeviceKey(raw);
+    const { user } = parseDeviceKey(normalized);
+    if (usernamesFromLast.has(user)) continue;
+    keySet.add(normalized);
+  }
+
+  const summaries: PersonSummary[] = [];
+  for (const key of keySet) {
+    const { user, device } = parseDeviceKey(key);
+    const canonicalKey = deviceKey(user, device);
+    const last = lastByKey.get(canonicalKey) ?? null;
+    summaries.push({
+      key: canonicalKey,
+      username: user,
+      device,
+      displayName: last ? displayName(last) : formatUsernameDisplayName(user),
+      last,
+      face: last?.face ?? null,
+    });
+  }
+  return summaries.sort((a, b) => a.displayName.localeCompare(b.displayName));
 }

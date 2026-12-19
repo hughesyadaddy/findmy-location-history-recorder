@@ -53,6 +53,9 @@ export async function apiFetchJson<T>(
       notifyAuthExpired(err);
       throw err;
     }
+    if (!res.ok) {
+      throw new ApiError(`Request failed (${res.status})`, res.status);
+    }
     return {} as T;
   }
   if (ct.toLowerCase().includes("text/html") || text.trimStart().startsWith("<")) {
@@ -63,9 +66,16 @@ export async function apiFetchJson<T>(
   try {
     return JSON.parse(text) as T;
   } catch {
-    const err = authExpiredErrorFromResponse(res, url, "invalid-json");
-    notifyAuthExpired(err);
-    throw err;
+    if (responseIndicatesAuthExpired(res, url)) {
+      const err = authExpiredErrorFromResponse(res, url, "invalid-json");
+      notifyAuthExpired(err);
+      throw err;
+    }
+    const snippet = text.trim().slice(0, 240);
+    throw new ApiError(
+      snippet || `Invalid response (${res.status})`,
+      res.status,
+    );
   }
 }
 
