@@ -59,7 +59,9 @@ function drawChevron(
 }
 
 function ensureTripArrowImage(map: MapLibreMap, theme: ResolvedMapTheme): void {
-  if (map.hasImage(TRIP_ARROW_IMAGE)) return;
+  if (map.hasImage(TRIP_ARROW_IMAGE)) {
+    map.removeImage(TRIP_ARROW_IMAGE);
+  }
   const size = 28;
   const pixelRatio = 2;
   const canvas = document.createElement("canvas");

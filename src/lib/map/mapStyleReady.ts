@@ -44,13 +44,16 @@ export function whenStyleReady(
     settled = true;
     map.off("styledata", run);
     map.off("style.load", run);
+    map.off("idle", run);
     fn();
   };
   map.on("styledata", run);
   map.on("style.load", run);
+  map.on("idle", run);
   return () => {
     settled = true;
     map.off("styledata", run);
     map.off("style.load", run);
+    map.off("idle", run);
   };
 }

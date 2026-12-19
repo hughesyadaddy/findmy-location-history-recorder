@@ -208,6 +208,12 @@ export function TrackerMap({
       () => mapColorsForTheme(resolvedTheme),
       [resolvedTheme],
     );
+    const mapColorsRef = useRef(mapColors);
+    useEffect(() => {
+      mapColorsRef.current = mapColors;
+    }, [mapColors]);
+
+    const [styleVersion, setStyleVersion] = useState(0);
 
     const getPadding = useCallback(() => {
       const inset = {
@@ -355,8 +361,9 @@ export function TrackerMap({
 
     const installDebugHook = useCallback((map: maplibregl.Map) => {
       if (!detectMockMode() && !isMockEnabled()) return;
+      const colors = mapColorsRef.current;
       const debug: FmtMapDebug = {
-        tripLineColor: mapColors.route,
+        tripLineColor: colors.route,
         getLayerIds: () => map.getStyle().layers?.map((l) => l.id) ?? [],
         hasHotspotLayer: () => Boolean(map.getLayer(LAYER.hotspotsHeatmap)),
         hasHeatmapLayer: () => Boolean(map.getLayer(LAYER.hotspotsHeatmap)),
@@ -365,7 +372,7 @@ export function TrackerMap({
         getSources: () => Object.keys(map.getStyle().sources ?? {}),
       };
       window.__FMT_MAP_DEBUG__ = debug;
-    }, [mapColors.route]);
+    }, []);
 
     const themeOnMapRef = useRef<typeof resolvedTheme | null>(null);
     const initialThemeRef = useRef(resolvedTheme);
@@ -413,8 +420,11 @@ export function TrackerMap({
           delete window.__fmtMapInstance;
         }
         if (window.__FMT_MAP_DEBUG__) delete window.__FMT_MAP_DEBUG__;
+        setMapReady(false);
       };
-    }, [installDebugHook]);
+      // MapLibre instance is created once on mount and removed once on unmount.
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- never recreate on theme/prop churn
+    }, []);
 
     const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => {
@@ -479,6 +489,7 @@ export function TrackerMap({
         applyBasemapTone(map, resolvedTheme);
         pushHistoryToMap();
         installDebugHook(map);
+        setStyleVersion((v) => v + 1);
       });
     }, [resolvedTheme, mapReady, pushHistoryToMap, installDebugHook]);
 
@@ -506,6 +517,7 @@ export function TrackerMap({
       selectedTimelineId,
       hoveredStopId,
       stopPlaceNames,
+      styleVersion,
     ]);
 
     const buildStopAvatarEl = useCallback(() => {
@@ -556,6 +568,7 @@ export function TrackerMap({
       historyMode,
       mapReady,
       resolvedTheme,
+      styleVersion,
     ]);
 
     useEffect(() => {
@@ -723,7 +736,7 @@ export function TrackerMap({
         map.off("mouseenter", LAYER.breadcrumbs, onCrumbEnter);
         map.off("mouseleave", LAYER.breadcrumbs, onCrumbLeave);
       };
-    }, [analysis, historyMode, mapReady]);
+    }, [analysis, historyMode, mapReady, styleVersion]);
 
     useEffect(() => {
       const map = mapInstance.current;

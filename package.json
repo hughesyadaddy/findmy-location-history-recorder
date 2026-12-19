@@ -17,8 +17,9 @@
     "test:accent-search": "node scripts/accent-search.test.mjs",
     "test:console-clean": "node scripts/console-clean.test.mjs",
     "test:visual-regression": "node scripts/visual-regression.test.mjs",
+    "test:theme-toggle": "node scripts/theme-toggle.test.mjs",
     "test:capture-shots": "node scripts/capture-verification-shots.mjs",
-    "test:e2e": "npm run test:console-clean && npm run test:accent-search && npm run test:url-state && npm run test:map-hotspots && npm run test:mobile && npm run test:auth-guard && npm run test:visual-regression",
+    "test:e2e": "npm run test:console-clean && npm run test:accent-search && npm run test:url-state && npm run test:map-hotspots && npm run test:theme-toggle && npm run test:mobile && npm run test:auth-guard && npm run test:visual-regression",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
