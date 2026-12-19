@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type {
+  GapSegment,
   HotspotCluster,
   RecorderLocation,
   StopSegment,
@@ -160,6 +161,136 @@ describe("buildTripsGeoJson", () => {
       (f) => (f.geometry as GeoJSON.Geometry).type === "Point",
     );
     expect(pointLike).toHaveLength(0);
+  });
+
+  it("anchors polylines to departure and arrival stop centers", () => {
+    const anchorStops: StopSegment[] = [
+      {
+        kind: "stop",
+        id: "home",
+        arriveTst: 100,
+        leaveTst: 3700,
+        lat: 47.6,
+        lon: -122.34,
+        placeLabel: "Home",
+      },
+      {
+        kind: "stop",
+        id: "office",
+        arriveTst: 4000,
+        leaveTst: 8000,
+        lat: 47.61,
+        lon: -122.32,
+        placeLabel: "Office",
+      },
+    ];
+    const anchorTrip: TripSegment = {
+      kind: "trip",
+      id: "commute",
+      startTst: 3700,
+      endTst: 3990,
+      distanceM: 800,
+      pointTsts: [3710, 3850, 3990],
+    };
+    const movingOnly: RecorderLocation[] = [
+      {
+        tst: 3710,
+        lon: -122.335,
+        lat: 47.602,
+        username: "u",
+        device: "d",
+        topic: "t",
+      },
+      {
+        tst: 3850,
+        lon: -122.328,
+        lat: 47.606,
+        username: "u",
+        device: "d",
+        topic: "t",
+      },
+      {
+        tst: 3990,
+        lon: -122.323,
+        lat: 47.6085,
+        username: "u",
+        device: "d",
+        topic: "t",
+      },
+    ];
+    const fc = buildTripsGeoJson(
+      [anchorTrip],
+      movingOnly,
+      null,
+      anchorStops,
+      [],
+    );
+    const coords = fc.features[0]!.geometry.coordinates;
+    expect(coords[0]).toEqual([-122.34, 47.6]);
+    expect(coords[coords.length - 1]).toEqual([-122.32, 47.61]);
+  });
+
+  it("does not bridge a trip to a stop when a gap lies between them", () => {
+    const anchorStops: StopSegment[] = [
+      {
+        kind: "stop",
+        id: "home",
+        arriveTst: 100,
+        leaveTst: 500,
+        lat: 47.6,
+        lon: -122.34,
+      },
+    ];
+    const gaps: GapSegment[] = [
+      {
+        kind: "gap",
+        id: "g1",
+        startTst: 600,
+        endTst: 4000,
+        durationS: 3400,
+        fromLat: 47.6,
+        fromLon: -122.34,
+        toLat: 47.605,
+        toLon: -122.33,
+        movedM: 900,
+      },
+    ];
+    const afterGapTrip: TripSegment = {
+      kind: "trip",
+      id: "t-after-gap",
+      startTst: 4100,
+      endTst: 4300,
+      distanceM: 200,
+      pointTsts: [4100, 4300],
+    };
+    const pings: RecorderLocation[] = [
+      {
+        tst: 4100,
+        lon: -122.329,
+        lat: 47.604,
+        username: "u",
+        device: "d",
+        topic: "t",
+      },
+      {
+        tst: 4300,
+        lon: -122.328,
+        lat: 47.605,
+        username: "u",
+        device: "d",
+        topic: "t",
+      },
+    ];
+    const fc = buildTripsGeoJson(
+      [afterGapTrip],
+      pings,
+      null,
+      anchorStops,
+      gaps,
+    );
+    const coords = fc.features[0]!.geometry.coordinates;
+    expect(coords[0]).toEqual([-122.329, 47.604]);
+    expect(coords[0]).not.toEqual([-122.34, 47.6]);
   });
 });
 
