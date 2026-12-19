@@ -2,7 +2,7 @@
   <img src="public/icon-512.png" alt="Kilroy the Creeper" width="128" height="128" />
 </p>
 
-<h1 align="center">Kilroy the Creeper — Find My Location History</h1>
+<h1 align="center">Kilroy the Creeper - FindMy Location History</h1>
 
 <p align="center">
   <strong>Kilroy the Creeper</strong> is a self-hosted map and timeline for <strong>Apple Find My</strong> locations you are already allowed to see — a modern web UI on top of <strong>OwnTracks Recorder</strong>.
@@ -12,7 +12,7 @@
 
 ## What this is
 
-**Kilroy the Creeper — Find My Location History** is a polished static web app that shows live pins, history tracks, stop timelines, and search — replacing the stock OwnTracks Recorder map UI while still using Recorder’s `/api` and WebSocket APIs.
+**Kilroy the Creeper - FindMy Location History** is a polished static web app that shows live pins, history tracks, stop timelines, and search — replacing the stock OwnTracks Recorder map UI while still using Recorder’s `/api` and WebSocket APIs.
 
 You run three small pieces on a home server (or NAS):
 
@@ -41,8 +41,8 @@ flowchart LR
 ## Before you start
 
 ```bash
-git clone https://github.com/YOUR_GITHUB_USER/find-my-tracker.git
-cd find-my-tracker
+git clone https://github.com/hughesyadaddy/findmy-location-history.git
+cd findmy-location-history
 ```
 
 - **Docker** — [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Mac/Windows) or [Docker Engine](https://docs.docker.com/engine/install/) (Linux).
