@@ -109,7 +109,9 @@ export function registerTripArrowImage(
   map: MapLibreMap,
   theme: ResolvedMapTheme,
 ): void {
-  if (map.hasImage(TRIP_ARROW_IMAGE)) return;
+  if (map.hasImage(TRIP_ARROW_IMAGE)) {
+    map.removeImage(TRIP_ARROW_IMAGE);
+  }
   const size = TRIP_ARROW_SPRITE_SIZE;
   const pixelRatio = TRIP_ARROW_PIXEL_RATIO;
   const canvas = document.createElement("canvas");
