@@ -2,6 +2,10 @@ import type { GeoJSON } from "geojson";
 import type { GeoJSONSource, Map as MapLibreMap } from "maplibre-gl";
 import { LAYER, SOURCE, TRIP_ARROW_IMAGE } from "@/lib/map/constants";
 import type { MapThemeColors } from "@/lib/map/mapColors";
+import {
+  createTripArrowImageData,
+  tripsArrowsLayerLayout,
+} from "@/lib/map/tripArrow";
 
 export type HistoryGeo = {
   hotspots: GeoJSON.FeatureCollection;
@@ -13,22 +17,8 @@ export type HistoryGeo = {
 
 function ensureTripArrowImage(map: MapLibreMap): void {
   if (map.hasImage(TRIP_ARROW_IMAGE)) return;
-  const size = 24;
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  ctx.clearRect(0, 0, size, size);
-  ctx.fillStyle = "#ffffff";
-  ctx.beginPath();
-  ctx.moveTo(size / 2, 4);
-  ctx.lineTo(size - 6, size - 8);
-  ctx.lineTo(size / 2, size - 12);
-  ctx.lineTo(6, size - 8);
-  ctx.closePath();
-  ctx.fill();
-  const imageData = ctx.getImageData(0, 0, size, size);
+  const imageData = createTripArrowImageData();
+  if (!imageData) return;
   map.addImage(TRIP_ARROW_IMAGE, imageData, { sdf: true });
 }
 
@@ -111,12 +101,8 @@ function addHistoryLayers(map: MapLibreMap, colors: MapThemeColors): void {
       type: "symbol",
       source: SOURCE.trips,
       layout: {
-        "symbol-placement": "line",
-        "symbol-spacing": 65,
+        ...tripsArrowsLayerLayout,
         "icon-image": TRIP_ARROW_IMAGE,
-        "icon-size": 0.32,
-        "icon-allow-overlap": true,
-        "icon-rotation-alignment": "map",
       },
       paint: {
         "icon-color": colors.route,
