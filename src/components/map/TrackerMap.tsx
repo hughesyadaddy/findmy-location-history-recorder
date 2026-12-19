@@ -104,6 +104,7 @@ export type FmtMapDebug = {
 declare global {
   interface Window {
     __FMT_MAP_DEBUG__?: FmtMapDebug;
+    __fmtMapInstance?: maplibregl.Map;
   }
 }
 
@@ -336,6 +337,7 @@ export function TrackerMap({
           return;
         }
         mapInstance.current = map;
+        window.__fmtMapInstance = map;
         installDebugHook(map);
         setMapReady(true);
         const syncZoom = () => setZoom(map.getZoom());
@@ -354,8 +356,12 @@ export function TrackerMap({
         const markers = markersRef.current;
         markers.forEach((m) => m.remove());
         markers.clear();
-        mapInstance.current?.remove();
+        const removed = mapInstance.current;
+        removed?.remove();
         mapInstance.current = null;
+        if (removed && window.__fmtMapInstance === removed) {
+          delete window.__fmtMapInstance;
+        }
         if (window.__FMT_MAP_DEBUG__) delete window.__FMT_MAP_DEBUG__;
       };
     }, [installDebugHook]);
@@ -849,6 +855,7 @@ export function TrackerMap({
       <div
         id="fmt-map-container"
         data-testid="tracker-map"
+        data-map-ready={mapReady ? "true" : "false"}
         className="relative h-full w-full bg-[var(--c2-map-fallback)]"
       >
         <div

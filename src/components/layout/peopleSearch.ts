@@ -1,25 +1,14 @@
-const SPECIAL_FOLDS: [RegExp, string][] = [
-  [/ß/g, "ss"],
-  [/ø/g, "o"],
-  [/Ø/g, "o"],
-  [/ł/g, "l"],
-  [/Ł/g, "l"],
-  [/æ/g, "ae"],
-  [/Æ/g, "ae"],
-];
+import { normalizeSearchText } from "@/lib/search/peopleSearch";
 
+/** @deprecated alias — use {@link normalizeSearchText} from `src/lib/search/peopleSearch`. */
 export function normalizeForSearch(input: string): string {
-  let s = input.trim().normalize("NFD").replace(/\p{M}/gu, "");
-  for (const [re, rep] of SPECIAL_FOLDS) {
-    s = s.replace(re, rep);
-  }
-  return s.toLowerCase().replace(/\s+/g, " ").trim();
+  return normalizeSearchText(input);
 }
 
 export function nameMatchesQuery(name: string, query: string): boolean {
-  const q = normalizeForSearch(query);
+  const q = normalizeSearchText(query);
   if (!q) return true;
-  const n = normalizeForSearch(name);
+  const n = normalizeSearchText(name);
   if (n.startsWith(q)) return true;
   return n.split(" ").some((word) => word.startsWith(q));
 }

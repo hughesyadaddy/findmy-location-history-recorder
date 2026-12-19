@@ -10,13 +10,13 @@
     "start": "next start",
     "lint": "eslint . --max-warnings 0",
     "test": "vitest run",
-    "test:mobile": "node scripts/mobile-viewport.test.mjs",
+    "test:mobile": "node scripts/mobile.test.mjs",
     "test:url-state": "node scripts/url-state.test.mjs",
-    "test:place-correction": "node scripts/place-correction.test.mjs",
-    "test:sheet-drag": "node scripts/sheet-drag.test.mjs",
+    "test:map-hotspots": "node scripts/map-hotspots.test.mjs",
+    "test:auth-guard": "node scripts/auth-guard.test.mjs",
     "test:accent-search": "node scripts/accent-search.test.mjs",
     "test:console-clean": "node scripts/console-clean.test.mjs",
-    "test:e2e": "npm run test:mobile && npm run test:url-state && npm run test:place-correction && npm run test:sheet-drag && npm run test:accent-search && npm run test:console-clean",
+    "test:e2e": "npm run test:console-clean && npm run test:accent-search && npm run test:url-state && npm run test:map-hotspots && npm run test:mobile && npm run test:auth-guard",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

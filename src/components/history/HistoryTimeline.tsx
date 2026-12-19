@@ -85,6 +85,8 @@ export function HistoryTimeline({
                 if (el) rowRefs.current.set(stop.id, el);
                 else rowRefs.current.delete(stop.id);
               }}
+              data-timeline-key={`stop:${stop.id}`}
+              data-timeline-selected={selected ? "true" : undefined}
               className={clsx(
                 "ml-2 rounded-2xl border p-3 transition-shadow",
                 selected
@@ -94,7 +96,7 @@ export function HistoryTimeline({
             >
               <button
                 type="button"
-                className="w-full text-left"
+                className="fmt-timeline-selectable w-full text-left"
                 onClick={() => onSelect(selected ? null : stop.id)}
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
@@ -130,6 +132,7 @@ export function HistoryTimeline({
                 <button
                   type="button"
                   className="mt-2 rounded-lg border border-[var(--c2-border)] px-2 py-1 text-xs font-semibold text-[var(--c2-lead)]"
+                  aria-label="Correct place"
                   onClick={(e) => {
                     e.stopPropagation();
                     onFixStop(stop);

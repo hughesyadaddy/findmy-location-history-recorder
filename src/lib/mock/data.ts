@@ -294,8 +294,8 @@ function buildPerson(i: number): MockPersonRecord {
 
   for (let d = 29; d >= 0; d--) {
     const day = new Date();
-    day.setUTCHours(0, 0, 0, 0);
-    day.setUTCDate(day.getUTCDate() - d);
+    day.setHours(0, 0, 0, 0);
+    day.setDate(day.getDate() - d);
     const dayStartTst = Math.floor(day.getTime() / 1000);
     history30d.push(
       ...generateDayTrack(
@@ -377,12 +377,25 @@ export function nudgeMockLastLocations(): RecorderLocation[] {
 }
 
 function parseBoundToTst(param: string): number {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(param)) {
-    const [y, m, d] = param.split("-").map(Number);
-    return Math.floor(Date.UTC(y, m - 1, d) / 1000);
+  const localDate = /^(\d{4})-(\d{2})-(\d{2})$/.exec(param);
+  if (localDate) {
+    const y = Number(localDate[1]);
+    const m = Number(localDate[2]);
+    const d = Number(localDate[3]);
+    return Math.floor(new Date(y, m - 1, d, 0, 0, 0, 0).getTime() / 1000);
   }
-  const normalized = /[zZ]|[+-]\d{2}:?\d{2}$/.test(param) ? param : `${param}Z`;
-  const ms = Date.parse(normalized);
+  const localDateTime =
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/.exec(param);
+  if (localDateTime) {
+    const y = Number(localDateTime[1]);
+    const m = Number(localDateTime[2]);
+    const d = Number(localDateTime[3]);
+    const hh = Number(localDateTime[4]);
+    const mm = Number(localDateTime[5]);
+    const ss = Number(localDateTime[6]);
+    return Math.floor(new Date(y, m - 1, d, hh, mm, ss).getTime() / 1000);
+  }
+  const ms = Date.parse(param);
   if (Number.isNaN(ms)) return 0;
   return Math.floor(ms / 1000);
 }
@@ -397,9 +410,18 @@ export function getMockLocationsInRange(
   if (!person) return [];
   const fromTst = parseBoundToTst(from);
   const toTst = parseBoundToTst(to);
-  return person.history30d.filter(
+  let out = person.history30d.filter(
     (p) => p.tst >= fromTst && p.tst <= toTst,
   );
+  if (!out.length && toTst > fromTst) {
+    out = person.history30d.filter(
+      (p) => p.tst >= fromTst - 86_400 && p.tst <= toTst,
+    );
+  }
+  if (!out.length) {
+    out = person.history30d.filter((p) => p.tst <= toTst).slice(-500);
+  }
+  return out;
 }
 
 export function getMock30DayLocations(

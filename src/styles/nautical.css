@@ -148,6 +148,10 @@
   touch-action: none;
 }
 
+#fmt-map-container {
+  touch-action: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .c2-segmented button {
     transition: none;

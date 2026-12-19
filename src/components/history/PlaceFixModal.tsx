@@ -114,6 +114,7 @@ function PlaceFixModalPanel({
         aria-modal="true"
         aria-label="Fix place"
         data-place-fix-modal
+        data-place-correction-dialog
         onClick={(e) => e.stopPropagation()}
       >
         <div className="shrink-0 border-b border-[var(--c2-border)] px-4 py-3">
