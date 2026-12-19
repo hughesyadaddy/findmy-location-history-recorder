@@ -1,90 +1,91 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import {
-  type AppUrlState,
-  type PersonDirectoryEntry,
-  EMPTY_URL_STATE,
-  mergeUrlState,
-  parseUrlSearch,
-  validateAppUrlState,
-} from "@/lib/urlState";
-import { commitUrlState, type UrlNavigation } from "@/lib/urlStateNavigation";
+  DEFAULT_URL_STATE,
+  parseUrlState,
+  urlStateToSearchString,
+} from "@/lib/url/state";
+import type { UrlState } from "@/types/contracts";
+import {
+  notifyUrlChange,
+  readLocationSearch,
+  subscribeUrlChanges,
+} from "./urlHistory";
 
-export type { UrlNavigation } from "@/lib/urlStateNavigation";
-
-function readSearch(): string {
-  if (typeof window === "undefined") return "";
-  return window.location.search;
+function subscribeBoth(onStoreChange: () => void): () => void {
+  const unsubCustom = subscribeUrlChanges(onStoreChange);
+  if (typeof window === "undefined") {
+    return unsubCustom;
+  }
+  const onPop = () => onStoreChange();
+  window.addEventListener("popstate", onPop);
+  return () => {
+    unsubCustom();
+    window.removeEventListener("popstate", onPop);
+  };
 }
 
-export function useUrlState(personDirectory: readonly PersonDirectoryEntry[]) {
-  const readValidated = useCallback(() => {
-    return validateAppUrlState(parseUrlSearch(readSearch()), personDirectory);
-  }, [personDirectory]);
+function getUrlSearchSnapshot(): string {
+  return readLocationSearch();
+}
 
-  const [state, setState] = useState<AppUrlState>(EMPTY_URL_STATE);
+function getServerUrlSearchSnapshot(): string {
+  return "";
+}
 
-  useEffect(() => {
-    setState(readValidated());
-  }, [readValidated]);
+export interface UseUrlStateResult {
+  state: UrlState;
+  /** Update URL via `history.pushState` (adds a history entry). */
+  push: (next: UrlState) => void;
+  /** Update URL via `history.replaceState` (no new history entry). */
+  replace: (next: UrlState) => void;
+}
 
-  useEffect(() => {
-    const onPop = () => setState(readValidated());
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, [readValidated]);
+function applyUrlState(
+  next: UrlState,
+  method: "push" | "replace",
+): void {
+  if (typeof window === "undefined") return;
 
-  const applyPatch = useCallback(
-    (patch: Partial<AppUrlState>, nav: UrlNavigation) => {
-      const current = validateAppUrlState(
-        parseUrlSearch(readSearch()),
-        personDirectory,
-      );
-      const next = mergeUrlState(current, patch);
-      const validated = commitUrlState(next, nav);
-      setState(validated);
-      return validated;
-    },
-    [personDirectory],
+  const search = urlStateToSearchString(next);
+  const path = `${window.location.pathname}${search}${window.location.hash}`;
+  const current =
+    `${window.location.pathname}${window.location.search}${window.location.hash}`;
+
+  if (path === current) {
+    notifyUrlChange();
+    return;
+  }
+
+  if (method === "push") {
+    window.history.pushState(null, "", path);
+  } else {
+    window.history.replaceState(null, "", path);
+  }
+  notifyUrlChange();
+}
+
+/**
+ * Hydration-safe URL state synced with `pushState` / `replaceState` and `popstate`.
+ */
+export function useUrlState(): UseUrlStateResult {
+  const search = useSyncExternalStore(
+    subscribeBoth,
+    getUrlSearchSnapshot,
+    getServerUrlSearchSnapshot,
   );
 
-  const openPerson = useCallback(
-    (personKey: string) => {
-      const current = readValidated();
-      const hadPerson = Boolean(current.p);
-      applyPatch(
-        { p: personKey, h: null, s: null },
-        hadPerson ? "replace" : "push",
-      );
-    },
-    [applyPatch, readValidated],
-  );
+  const state =
+  search.length > 0 ? parseUrlState(search) : { ...DEFAULT_URL_STATE };
 
-  const closePerson = useCallback(() => {
-    const mock = readValidated().mock;
-    applyPatch({ ...EMPTY_URL_STATE, mock }, "push");
-  }, [applyPatch, readValidated]);
+  const push = useCallback((next: UrlState) => {
+    applyUrlState(next, "push");
+  }, []);
 
-  const openHistory = useCallback(
-    (h: AppUrlState["h"] = "today") => {
-      if (!readValidated().p) return;
-      applyPatch({ h, s: null }, "replace");
-    },
-    [applyPatch, readValidated],
-  );
+  const replace = useCallback((next: UrlState) => {
+    applyUrlState(next, "replace");
+  }, []);
 
-  const closeHistory = useCallback(() => {
-    if (!readValidated().p) return;
-    applyPatch({ h: null, s: null }, "replace");
-  }, [applyPatch, readValidated]);
-
-  return {
-    state,
-    applyPatch,
-    openPerson,
-    closePerson,
-    openHistory,
-    closeHistory,
-  };
+  return { state, push, replace };
 }

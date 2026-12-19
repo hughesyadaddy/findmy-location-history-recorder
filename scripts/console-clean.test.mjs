@@ -9,7 +9,12 @@ function isBenignConsoleError(text) {
   if (text.includes("Failed to load resource")) return true;
   if (text.includes("net::ERR_")) return true;
   if (text.includes("favicon")) return true;
+  if (text.includes("#418")) return false;
   return false;
+}
+
+function isHydrationWarning(text) {
+  return /#418|hydration|did not match/i.test(text);
 }
 
 async function auditViewport(name, context) {
@@ -20,8 +25,9 @@ async function auditViewport(name, context) {
   const page = await (await browser.newContext(context)).newPage();
 
   page.on("console", (msg) => {
+    const t = msg.text();
+    if (isHydrationWarning(t)) errors.push(t);
     if (msg.type() === "error") {
-      const t = msg.text();
       if (!isBenignConsoleError(t)) errors.push(t);
     }
   });

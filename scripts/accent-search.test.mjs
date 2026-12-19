@@ -4,8 +4,12 @@ import { outDir, serveStatic, waitForMap } from "./test-helpers.mjs";
 
 const server = await serveStatic(outDir, 4192);
 
+function headerSearch(page) {
+  return page.getByRole("combobox", { name: "Search people" });
+}
+
 async function assertQueryMatches(page, query, label) {
-  const search = page.getByPlaceholder("Search by name");
+  const search = headerSearch(page);
   await search.fill("");
   await search.fill(query);
   await page.waitForTimeout(400);
@@ -44,14 +48,20 @@ for (const { name, context } of cases) {
     await page.reload({ waitUntil: "load" });
     await waitForMap(page);
   }
-  await page
-    .getByRole("option", { name: /José Müller/i })
-    .first()
-    .waitFor({ timeout: 60_000 });
 
   for (const q of ["Jose", "jose", "José", "Muller"]) {
     await assertQueryMatches(page, q, name);
   }
+
+  const search = headerSearch(page);
+  await search.fill("Jose");
+  await page.waitForTimeout(300);
+  await search.press("Enter");
+
+  await page.waitForFunction(() => {
+    const p = new URL(window.location.href).searchParams.get("p");
+    return Boolean(p && p.includes("friend"));
+  });
 
   console.log(`accent-search OK ${name}`);
   await browser.close();

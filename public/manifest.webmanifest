@@ -1,21 +1,21 @@
 {
-  "name": "Find My Tracker",
-  "short_name": "Tracker",
-  "description": "Live map and history for shared Find My locations",
-  "start_url": "./",
+  "name": "Kilroy the Creeper - FindMy Location History Recorder",
+  "short_name": "Kilroy",
+  "description": "Have you ever wondered what your friends do after you go to bed? Self-hosted Apple Find My location history map & timeline.",
+  "start_url": "/",
   "display": "standalone",
-  "background_color": "#f4f4f5",
-  "theme_color": "#2563eb",
+  "background_color": "#06101F",
+  "theme_color": "#06101F",
   "orientation": "any",
   "icons": [
     {
-      "src": "icons/icon-192.png",
+      "src": "/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "icons/icon-512.png",
+      "src": "/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"

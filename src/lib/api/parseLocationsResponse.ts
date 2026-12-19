@@ -1,7 +1,13 @@
-import type { RecorderLocation } from "@/lib/api/types";
-import { normalizeTst } from "@/lib/time";
+import type { RecorderLocation } from "@/types/contracts";
 
 export type LocationDefaults = { user: string; device: string };
+
+/** OwnTracks Recorder uses Unix seconds; guard ms mistakes. */
+export function normalizeTst(tst: number): number {
+  if (!Number.isFinite(tst)) return 0;
+  if (tst > 1e12) return Math.floor(tst / 1000);
+  return tst;
+}
 
 /** Parse Recorder /api/0/locations JSON: wrapped `{ data }`, plain array, or GeoJSON. */
 export function parseLocationsResponse(
@@ -42,7 +48,7 @@ function rowToLocation(
   const r = row as Record<string, unknown>;
 
   if (r.type === "Feature") {
-    const geom = r.geometry as GeoJSON.Point | undefined;
+    const geom = r.geometry as { type?: string; coordinates?: number[] } | undefined;
     const props = (r.properties ?? {}) as Record<string, unknown>;
     if (geom?.type === "Point" && Array.isArray(geom.coordinates)) {
       const [lon, lat] = geom.coordinates as [number, number];
@@ -110,6 +116,8 @@ function buildLocation(
   if (ghash !== undefined) loc.ghash = ghash;
   const cc = str(r.cc);
   if (cc !== undefined) loc.cc = cc;
+  const locality = str(r.locality);
+  if (locality !== undefined) loc.locality = locality;
 
   return loc;
 }

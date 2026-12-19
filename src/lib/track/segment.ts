@@ -1,260 +1,358 @@
-import { haversineMeters, sumPathDistanceMeters } from "@/lib/geo/haversine";
-import type { TrackPoint } from "@/lib/track/filter";
-import { isMovedSignalGap, STOP_RADIUS_M } from "@/lib/track/gaps";
+import type {
+  GapSegment,
+  RecorderLocation,
+  StopSegment,
+  TripSegment,
+} from "@/types/contracts";
+import {
+  douglasPeucker,
+  haversineMeters,
+  pathLengthM,
+  weightedCentroid,
+  type LatLon,
+} from "@/lib/geo/distance";
+import {
+  SIGNAL_GAP_S,
+  STOP_MIN_DURATION_S,
+  STOP_RADIUS_M,
+  TRAVEL_DEBOUNCE_POINTS,
+  TRIP_SIMPLIFY_TOLERANCE_M,
+} from "./constants";
+import { filterLocations } from "./filter";
 
-export { STOP_RADIUS_M };
-/** Minimum dwell time to classify as a stop. */
-export const STOP_MIN_DURATION_S = 12 * 60;
-/** Speed below this (m/s) suggests stationary; ~3.6 km/h */
-export const STOP_MAX_SPEED_MPS = 1.0;
-
-export interface Stop {
-  kind: "stop";
-  id: string;
+interface PendingStop {
+  points: RecorderLocation[];
+  centroid: LatLon;
   arriveTst: number;
-  leaveTst: number;
-  lat: number;
-  lon: number;
-  placeLabel: string;
-  pointCount: number;
 }
 
-export interface Trip {
-  kind: "trip";
-  id: string;
+interface PendingTrip {
+  points: RecorderLocation[];
   startTst: number;
-  endTst: number;
-  distanceM: number;
-  points: TrackPoint[];
 }
 
-export interface SignalGap {
-  kind: "signalGap";
-  id: string;
-  startTst: number;
-  endTst: number;
-  distanceM: number;
+type SegmentMode =
+  | { kind: "stop"; data: PendingStop }
+  | { kind: "trip"; data: PendingTrip };
+
+export interface SegmentResult {
+  stops: StopSegment[];
+  trips: TripSegment[];
+  gaps: GapSegment[];
 }
 
-export type TimelineItem = Stop | Trip | SignalGap;
-
-/** @deprecated Timeline is built on full point lists; use buildHistoryTimeline */
-export interface SegmentTimeline {
-  segmentIndex: number;
-  items: TimelineItem[];
-  points: TrackPoint[];
+export interface SegmentOptions {
+  /** Wall clock for trailing ongoing gap (unix s). */
+  nowTst?: number;
+  /** When true and last fix is stale, append an ongoing gap to now. */
+  rangeIncludesNow?: boolean;
 }
 
-export function inferPlaceLabel(points: TrackPoint[]): string {
-  const withAddr = points.find((p) => p.addr?.trim());
-  if (withAddr?.addr) return withAddr.addr.trim();
-
-  const withLocality = points.find((p) => p.locality?.trim());
-  if (withLocality?.locality) {
-    const cc = points.find((p) => p.cc?.trim())?.cc?.trim();
-    return cc ? `${withLocality.locality.trim()}, ${cc}` : withLocality.locality.trim();
-  }
-
-  const withCc = points.find((p) => p.cc?.trim());
-  if (withCc?.cc) return withCc.cc.trim();
-
-  if (points.length === 0) return "Unknown place";
-  return `${points[0].lat.toFixed(4)}, ${points[0].lon.toFixed(4)}`;
+function distToCentroid(loc: RecorderLocation, c: LatLon): number {
+  return haversineMeters(loc.lat, loc.lon, c.lat, c.lon);
 }
 
-function centroid(points: TrackPoint[]): { lat: number; lon: number } {
-  const lat = points.reduce((s, p) => s + p.lat, 0) / points.length;
-  const lon = points.reduce((s, p) => s + p.lon, 0) / points.length;
-  return { lat, lon };
+function trimPointsThrough(
+  points: RecorderLocation[],
+  endTst: number,
+): RecorderLocation[] {
+  return points.filter((p) => p.tst <= endTst);
 }
 
-/**
- * Greedy stop detection: expand a window while points stay within STOP_RADIUS_M
- * of the window centroid and span at least STOP_MIN_DURATION_S.
- * Time gaps do not split a stop when points remain inside the radius.
- */
-export function detectStopsInSegment(
-  points: TrackPoint[],
-  segmentIndex: number,
-): Stop[] {
-  if (points.length < 2) return [];
-
-  const stops: Stop[] = [];
-  let i = 0;
-
-  while (i < points.length) {
-    let j = i + 1;
-    let cluster = [points[i]];
-
-    while (j < points.length) {
-      const trial = [...cluster, points[j]];
-      const { lat, lon } = centroid(trial);
-      const allNear = trial.every(
-        (p) => haversineMeters(p.lat, p.lon, lat, lon) <= STOP_RADIUS_M,
-      );
-      if (!allNear) break;
-      cluster = trial;
-      j++;
-    }
-
-    const duration = cluster[cluster.length - 1].tst - cluster[0].tst;
-    const slowEnough =
-      cluster.length >= 3 || duration >= STOP_MIN_DURATION_S;
-
-    if (duration >= STOP_MIN_DURATION_S && slowEnough) {
-      const { lat, lon } = centroid(cluster);
-      stops.push({
-        kind: "stop",
-        id: `s-${segmentIndex}-${stops.length}`,
-        arriveTst: cluster[0].tst,
-        leaveTst: cluster[cluster.length - 1].tst,
-        lat,
-        lon,
-        placeLabel: inferPlaceLabel(cluster),
-        pointCount: cluster.length,
-      });
-      i = j;
-    } else {
-      i++;
-    }
-  }
-
-  return stops;
+function finalizeStop(pending: PendingStop, leaveTst?: number): StopSegment | null {
+  if (pending.points.length === 0) return null;
+  const leave = leaveTst ?? pending.points[pending.points.length - 1]!.tst;
+  const duration = leave - pending.arriveTst;
+  if (duration < STOP_MIN_DURATION_S) return null;
+  const c = weightedCentroid(
+    pending.points.map((p) => ({ lat: p.lat, lon: p.lon, acc: p.acc })),
+  );
+  return {
+    kind: "stop",
+    id: `stop-${pending.arriveTst}`,
+    arriveTst: pending.arriveTst,
+    leaveTst: leave,
+    lat: c.lat,
+    lon: c.lon,
+    pointCount: pending.points.length,
+  };
 }
 
-function pushTrip(
-  points: TrackPoint[],
-  fromIdx: number,
-  toIdx: number,
-  items: TimelineItem[],
-  idPrefix: string,
-) {
-  if (toIdx <= fromIdx) return;
-  const slice = points.slice(fromIdx, toIdx + 1);
-  if (slice.length < 2) return;
-  items.push({
+function finalizeTrip(pending: PendingTrip, endTst?: number): TripSegment | null {
+  const points =
+    endTst !== undefined
+      ? trimPointsThrough(pending.points, endTst)
+      : pending.points;
+  if (points.length < 2) return null;
+  const end = endTst ?? points[points.length - 1]!.tst;
+  const coords: LatLon[] = points.map((p) => ({
+    lat: p.lat,
+    lon: p.lon,
+  }));
+  const simplified = douglasPeucker(coords, TRIP_SIMPLIFY_TOLERANCE_M);
+  const simplifiedPoints =
+    simplified.length >= 2
+      ? matchSimplifiedToTimestamps(points, simplified)
+      : points;
+  const pointTsts = simplifiedPoints.map((p) => p.tst);
+  return {
     kind: "trip",
-    id: `${idPrefix}-${items.length}`,
-    startTst: slice[0].tst,
-    endTst: slice[slice.length - 1].tst,
-    distanceM: sumPathDistanceMeters(slice),
-    points: slice,
+    id: `trip-${pending.startTst}`,
+    startTst: pending.startTst,
+    endTst: end,
+    distanceM: pathLengthM(coords),
+    pointTsts,
+  };
+}
+
+function matchSimplifiedToTimestamps(
+  source: RecorderLocation[],
+  simplified: LatLon[],
+): RecorderLocation[] {
+  const matched: RecorderLocation[] = [];
+  for (const s of simplified) {
+    let best = source[0];
+    let bestD = Infinity;
+    for (const p of source) {
+      const d = haversineMeters(s.lat, s.lon, p.lat, p.lon);
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    const last = matched[matched.length - 1];
+    if (!last || last.tst !== best.tst) matched.push(best);
+  }
+  return matched.length >= 2 ? matched : source;
+}
+
+function refreshCentroid(stop: PendingStop): void {
+  stop.centroid = weightedCentroid(
+    stop.points.map((p) => ({ lat: p.lat, lon: p.lon, acc: p.acc })),
+  );
+}
+
+function buildGap(
+  prev: RecorderLocation,
+  next: RecorderLocation,
+  gaps: GapSegment[],
+): void {
+  const movedM = haversineMeters(prev.lat, prev.lon, next.lat, next.lon);
+  gaps.push({
+    kind: "gap",
+    id: `gap-${prev.tst}`,
+    startTst: prev.tst,
+    endTst: next.tst,
+    durationS: next.tst - prev.tst,
+    fromLat: prev.lat,
+    fromLon: prev.lon,
+    toLat: next.lat,
+    toLon: next.lon,
+    movedM,
   });
 }
 
-function appendSpanWithGaps(
-  points: TrackPoint[],
-  fromIdx: number,
-  toIdx: number,
-  items: TimelineItem[],
-  idPrefix: string,
-) {
-  if (toIdx < fromIdx) return;
-  if (fromIdx === toIdx) return;
-
-  let tripStart = fromIdx;
-  for (let i = fromIdx; i < toIdx; i++) {
-    const a = points[i]!;
-    const b = points[i + 1]!;
-    if (isMovedSignalGap(a, b)) {
-      pushTrip(points, tripStart, i, items, idPrefix);
-      if (items[items.length - 1]?.kind === "signalGap") {
-        tripStart = i + 1;
-        continue;
-      }
-      items.push({
-        kind: "signalGap",
-        id: `g-${items.length}`,
-        startTst: a.tst,
-        endTst: b.tst,
-        distanceM: haversineMeters(a.lat, a.lon, b.lat, b.lon),
-      });
-      tripStart = i + 1;
-    }
-  }
-  pushTrip(points, tripStart, toIdx, items, idPrefix);
+function buildOngoingGap(
+  last: RecorderLocation,
+  nowTst: number,
+  gaps: GapSegment[],
+): void {
+  gaps.push({
+    kind: "gap",
+    id: `gap-ongoing-${last.tst}`,
+    startTst: last.tst,
+    endTst: nowTst,
+    durationS: nowTst - last.tst,
+    fromLat: last.lat,
+    fromLon: last.lon,
+    toLat: last.lat,
+    toLon: last.lon,
+    movedM: 0,
+    ongoing: true,
+  });
 }
 
-function dedupeConsecutiveSignalGaps(items: TimelineItem[]): TimelineItem[] {
-  const out: TimelineItem[] = [];
-  for (const item of items) {
-    if (
-      item.kind === "signalGap" &&
-      out[out.length - 1]?.kind === "signalGap"
-    ) {
+function closeForSignalGap(
+  mode: SegmentMode,
+  prev: RecorderLocation,
+  stops: StopSegment[],
+  trips: TripSegment[],
+): void {
+  if (mode.kind === "trip") {
+    mode.data.points = trimPointsThrough(mode.data.points, prev.tst);
+    const t = finalizeTrip(mode.data, prev.tst);
+    if (t) trips.push(t);
+  } else {
+    mode.data.points = trimPointsThrough(mode.data.points, prev.tst);
+    const seg = finalizeStop(mode.data, prev.tst);
+    if (seg) stops.push(seg);
+  }
+}
+
+export function segmentFilteredPoints(
+  points: RecorderLocation[],
+  options?: SegmentOptions,
+): SegmentResult {
+  const sorted = [...points].sort((a, b) => a.tst - b.tst);
+  if (sorted.length === 0) {
+    return { stops: [], trips: [], gaps: [] };
+  }
+
+  const stops: StopSegment[] = [];
+  const trips: TripSegment[] = [];
+  const gaps: GapSegment[] = [];
+
+  let mode: SegmentMode = {
+    kind: "stop",
+    data: {
+      points: [sorted[0]],
+      centroid: { lat: sorted[0].lat, lon: sorted[0].lon },
+      arriveTst: sorted[0].tst,
+    },
+  };
+  let outsideBuffer: RecorderLocation[] = [];
+  let enterBuffer: RecorderLocation[] = [];
+
+  const emitStop = (pending: PendingStop, leaveTst?: number) => {
+    const seg = finalizeStop(pending, leaveTst);
+    if (seg) stops.push(seg);
+  };
+
+  let prev = sorted[0];
+
+  for (let i = 1; i < sorted.length; i++) {
+    const loc = sorted[i];
+    if (loc.tst - prev.tst >= SIGNAL_GAP_S) {
+      closeForSignalGap(mode, prev, stops, trips);
+      buildGap(prev, loc, gaps);
+      mode = {
+        kind: "stop",
+        data: {
+          points: [loc],
+          centroid: { lat: loc.lat, lon: loc.lon },
+          arriveTst: loc.tst,
+        },
+      };
+      outsideBuffer = [];
+      enterBuffer = [];
+      prev = loc;
       continue;
     }
-    out.push(item);
-  }
-  return out;
-}
 
-export function buildHistoryTimeline(points: TrackPoint[]): TimelineItem[] {
-  if (points.length === 0) return [];
-
-  const stops = detectStopsInSegment(points, 0);
-  const items: TimelineItem[] = [];
-
-  let cursor = 0;
-  let stopIdx = 0;
-
-  while (stopIdx < stops.length) {
-    const stop = stops[stopIdx];
-    const stopStartIdx = points.findIndex((p) => p.tst >= stop.arriveTst);
-    const stopEndIdx = points.findIndex((p) => p.tst >= stop.leaveTst);
-
-    if (stopStartIdx > cursor) {
-      appendSpanWithGaps(
-        points,
-        cursor,
-        stopStartIdx - 1,
-        items,
-        "t",
-      );
+    if (mode.kind === "trip") {
+      const activeTrip = mode.data;
+      enterBuffer.push(loc);
+      if (enterBuffer.length >= TRAVEL_DEBOUNCE_POINTS) {
+        const c = weightedCentroid(
+          enterBuffer.map((p) => ({
+            lat: p.lat,
+            lon: p.lon,
+            acc: p.acc,
+          })),
+        );
+        const clustered = enterBuffer.every(
+          (p) => distToCentroid(p, c) <= STOP_RADIUS_M,
+        );
+        if (clustered) {
+          activeTrip.points.push(...enterBuffer);
+          const finished = finalizeTrip(activeTrip);
+          if (finished) trips.push(finished);
+          mode = {
+            kind: "stop",
+            data: {
+              points: [...enterBuffer],
+              centroid: c,
+              arriveTst: enterBuffer[0]!.tst,
+            },
+          };
+          enterBuffer = [];
+          prev = loc;
+          continue;
+        }
+        activeTrip.points.push(...enterBuffer);
+        enterBuffer = [];
+      }
+      prev = loc;
+      continue;
     }
 
-    items.push(stop);
-    cursor = stopEndIdx >= 0 ? stopEndIdx + 1 : stopStartIdx + stop.pointCount;
-    stopIdx++;
+    const activeStop = mode.data;
+    const d = distToCentroid(loc, activeStop.centroid);
+    if (d <= STOP_RADIUS_M) {
+      outsideBuffer = [];
+      activeStop.points.push(loc);
+      refreshCentroid(activeStop);
+    } else {
+      outsideBuffer.push(loc);
+      if (outsideBuffer.length >= TRAVEL_DEBOUNCE_POINTS) {
+        emitStop(activeStop);
+        const tripPoints = [...outsideBuffer];
+        mode = {
+          kind: "trip",
+          data: {
+            points: tripPoints,
+            startTst: tripPoints[0]!.tst,
+          },
+        };
+        outsideBuffer = [];
+        enterBuffer = [];
+      }
+    }
+
+    prev = loc;
   }
 
-  if (cursor < points.length - 1) {
-    appendSpanWithGaps(points, cursor, points.length - 1, items, "t");
+  if (mode.kind === "trip") {
+    if (enterBuffer.length) mode.data.points.push(...enterBuffer);
+    const t = finalizeTrip(mode.data);
+    if (t) trips.push(t);
+  } else {
+    emitStop(mode.data);
   }
 
-  if (items.length === 0 && points.length >= 2) {
-    appendSpanWithGaps(points, 0, points.length - 1, items, "t");
+  const nowTst =
+    options?.nowTst ?? Math.floor(Date.now() / 1000);
+  const last = sorted[sorted.length - 1]!;
+  if (
+    options?.rangeIncludesNow &&
+    nowTst - last.tst >= SIGNAL_GAP_S &&
+    !gaps.some((g) => g.ongoing)
+  ) {
+    buildOngoingGap(last, nowTst, gaps);
   }
 
-  return dedupeConsecutiveSignalGaps(items);
+  return { stops, trips, gaps };
 }
 
-/** @deprecated use buildHistoryTimeline on a single sorted point list */
-export function buildTimelineForSegment(
-  points: TrackPoint[],
-  segmentIndex: number,
-): SegmentTimeline {
-  const items = buildHistoryTimeline(points).map((item, i) => {
-    if (item.kind === "stop") {
-      return { ...item, id: `s-${segmentIndex}-${i}` };
-    }
-    if (item.kind === "trip") {
-      return { ...item, id: `t-${segmentIndex}-${i}` };
-    }
-    return { ...item, id: `g-${segmentIndex}-${i}` };
-  });
-  return { segmentIndex, items, points };
+export function segmentLocations(
+  locations: RecorderLocation[],
+  options?: SegmentOptions,
+): SegmentResult {
+  return segmentFilteredPoints(filterLocations(locations), options);
 }
 
-/** @deprecated use buildHistoryTimeline */
-export function buildFullTimeline(segments: TrackPoint[][]): SegmentTimeline[] {
-  const flat = segments.flat();
-  if (flat.length === 0) return [];
-  return [
-    {
-      segmentIndex: 0,
-      items: buildHistoryTimeline(flat),
-      points: flat,
-    },
-  ];
+/** Simplified [lon, lat] pairs for map polylines (no per-point markers). */
+export function tripPolylineCoordinates(
+  trip: TripSegment,
+  filtered: RecorderLocation[],
+): [number, number][] {
+  const byTst = new Map(filtered.map((p) => [p.tst, p]));
+  const coords: [number, number][] = [];
+  for (const tst of trip.pointTsts) {
+    const p = byTst.get(tst);
+    if (p) coords.push([p.lon, p.lat]);
+  }
+  if (coords.length >= 2) return coords;
+  const inRange = filtered.filter(
+    (p) => p.tst >= trip.startTst && p.tst <= trip.endTst,
+  );
+  const simplified = douglasPeucker(
+    inRange.map((p) => ({ lat: p.lat, lon: p.lon })),
+    TRIP_SIMPLIFY_TOLERANCE_M,
+  );
+  return simplified.map((p) => [p.lon, p.lat]);
+}
+
+export function tripDurationS(trip: TripSegment): number {
+  return Math.max(0, trip.endTst - trip.startTst);
 }

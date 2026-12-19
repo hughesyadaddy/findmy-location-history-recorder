@@ -1,22 +1,24 @@
 "use client";
 
 import clsx from "clsx";
-import { faceDataUrl } from "@/lib/format";
-import { initialsFromName } from "@/lib/mock/avatar";
+import { faceDataUrl, initialsFromName, isLocationLive } from "./avatarUtils";
 
-export function Avatar({
-  name,
-  face,
-  size = 40,
-  className,
-}: {
+type Props = {
   name: string;
-  face?: string;
+  face?: string | null;
   size?: number;
   className?: string;
-}) {
+  /** Last fix unix seconds — drives live status ring. */
+  lastTst?: number | null;
+};
+
+export function Avatar({ name, face, size = 40, className, lastTst }: Props) {
   const src = faceDataUrl(face);
+  const live = isLocationLive(lastTst);
   const style = { width: size, height: size };
+  const ringClass = live
+    ? "ring-2 ring-[var(--c2-green-ink)] ring-offset-2 ring-offset-[var(--c2-abyss)]"
+    : "ring-2 ring-[var(--c2-border)] ring-offset-1 ring-offset-[var(--c2-abyss)]";
 
   if (src) {
     return (
@@ -26,10 +28,7 @@ export function Avatar({
         alt=""
         width={size}
         height={size}
-        className={clsx(
-          "rounded-full object-cover ring-2 ring-[var(--surface)] shadow-sm",
-          className,
-        )}
+        className={clsx("rounded-full object-cover shadow-sm", ringClass, className)}
         style={style}
       />
     );
@@ -38,7 +37,8 @@ export function Avatar({
   return (
     <div
       className={clsx(
-        "flex items-center justify-center rounded-full bg-[var(--accent-muted)] font-semibold text-[var(--accent-fg)] ring-2 ring-[var(--surface)]",
+        "c2-display flex items-center justify-center rounded-full bg-[rgb(43_212_200/0.22)] text-[var(--c2-sea-glass)]",
+        ringClass,
         className,
       )}
       style={style}

@@ -4,83 +4,51 @@ import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Supercluster from "supercluster";
-import { createRoot, type Root } from "react-dom/client";
-import { Avatar } from "@/components/ui/Avatar";
-import type { RecorderLocation } from "@/lib/api/types";
-import { displayName } from "@/lib/api/types";
-import { isMockEnabled, mapStyleForColorScheme } from "@/lib/config";
-import { OFM_SYMBOL_FONT } from "@/lib/map/openFreeMapFonts";
-import { faceDataUrl } from "@/lib/format";
-import { formatRelativeTime } from "@/lib/format";
+import type {
+  GapSegment,
+  RecorderLocation,
+  TrackerMapHandle,
+  TrackerMapProps,
+} from "@/types/contracts";
+import { detectMockMode, isMockEnabled } from "@/lib/config";
 import { createMap } from "@/lib/map/createMap";
+import { LAYER } from "@/lib/map/constants";
 import {
-  trackFingerprint,
-  trackLegsGeoJson,
-  trackPointsGeoJson,
-} from "@/lib/map/historyPointsGeoJson";
-import type { TrackLeg } from "@/lib/track/gaps";
+  buildBreadcrumbsGeoJson,
+  buildGapsGeoJson,
+  buildHotspotsGeoJson,
+  buildStopsGeoJson,
+  buildTripsGeoJson,
+  computeAnalysisBounds,
+  gapBounds,
+} from "@/lib/map/geojson";
+import { faceDataUrl } from "@/components/ui/avatarUtils";
+import { mapFitPadding } from "@/lib/map/fitPadding";
 import {
-  mapTargetForSelection,
-  selectionKey,
-  type HistorySelection,
-  type SelectableKind,
-} from "@/lib/history/timelineSelection";
-import type { TimelineItem } from "@/lib/track/segment";
-import { mapFitPadding } from "@/lib/map/mapFitPadding";
-import { smoothTowards } from "@/lib/map/interpolate";
-import { spreadCoincident, type SpreadLocation } from "@/lib/map/spread";
-import type { TrackPoint } from "@/lib/track/filter";
-
-export interface HistoryRenderStats {
-  zoom: number;
-  dotFeatures: number;
-  labelFeatures: number;
-  lineFeatures: number;
-}
-
-export interface TrackerMapHandle {
-  flyTo: (lon: number, lat: number, zoom?: number) => void;
-  fitAll: (locations: RecorderLocation[]) => void;
-  fitTrack: (points: TrackPoint[]) => void;
-  /** Center history track at label-friendly zoom (no animation). */
-  focusHistoryTrack: (zoom?: number) => void;
-  waitMapIdle: () => Promise<void>;
-  getHistoryRenderStats: () => HistoryRenderStats | null;
-  openFirstHistoryDotPopup: () => boolean;
-}
-
-export type HistoryTrackPayload = {
-  points: TrackPoint[];
-  legs: TrackLeg[];
-  timeline: TimelineItem[];
-  playTst: number | null;
-};
-
-export type HistoryOverlay = HistoryTrackPayload & {
-  selection: HistorySelection | null;
-};
-
-type Props = {
-  locations: RecorderLocation[];
-  selectedKey: string | null;
-  onSelect: (key: string) => void;
-  mapRef?: React.MutableRefObject<TrackerMapHandle | null>;
-  historyMode: boolean;
-  history: HistoryOverlay | null;
-  onHistorySelectionChange: (selection: HistorySelection | null) => void;
-  /** Height of mobile bottom sheet (px), for fit/fly padding. */
-  mobileSheetHeightPx?: number;
-  mobileLayout?: boolean;
-  /** Mobile: true MapLibre click on empty map (not pan/pinch). */
-  onMobileMapBackgroundTap?: () => void;
-  onMobileHistoryFeatureTap?: () => void;
-  onMobileLiveMarkerTap?: () => void;
-  /** Mobile: user pan / pinch / rotate (not programmatic camera moves). */
-  onMobileMapUserGesture?: () => void;
-};
+  clearHistoryGeoJson,
+  syncHistoryGeoJson,
+} from "@/lib/map/historyLayers";
+import { mapColorsForTheme } from "@/lib/map/mapColors";
+import { resolveBasemapStyle } from "@/lib/map/style";
 
 function personKey(loc: RecorderLocation): string {
   return `${loc.username}/${loc.device}`;
+}
+
+function displayName(loc: RecorderLocation): string {
+  return loc.name?.trim() || `${loc.username}/${loc.device}`;
+}
+
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0]![0] ?? ""}${parts[1]![0] ?? ""}`.toUpperCase();
+  }
+  return (name.slice(0, 2) || "?").toUpperCase();
+}
+
+function isLocationFresh(tst: number): boolean {
+  return Date.now() / 1000 - tst < 300;
 }
 
 type PinProps = {
@@ -88,22 +56,57 @@ type PinProps = {
   personKey?: string;
   name?: string;
   face?: string;
+  fresh?: boolean;
 };
 
-const TRACK_SOURCE = "fmt-track";
-const TRACK_LAYER = "fmt-track-line";
-const TRACK_DASHED_SOURCE = "fmt-track-dashed";
-const TRACK_DASHED_LAYER = "fmt-track-dashed-line";
-const TRACK_POINTS_SOURCE = "fmt-track-points";
-const TRACK_DOTS_LAYER = "fmt-track-dots";
-const TRACK_LABELS_LAYER = "fmt-track-labels";
-const MAP_AVATAR_PX = 30;
-const CLUSTER_FACE_PX = 22;
-const LABEL_MIN_ZOOM = 15;
+type SpreadLoc = RecorderLocation & { displayLat: number; displayLon: number };
+
+function spreadCoincident(locations: RecorderLocation[]): SpreadLoc[] {
+  const groups = new Map<string, RecorderLocation[]>();
+  for (const loc of locations) {
+    const key = `${loc.lat.toFixed(5)},${loc.lon.toFixed(5)}`;
+    const list = groups.get(key) ?? [];
+    list.push(loc);
+    groups.set(key, list);
+  }
+  const out: SpreadLoc[] = [];
+  for (const group of groups.values()) {
+    const n = group.length;
+    group.forEach((loc, i) => {
+      if (n === 1) {
+        out.push({ ...loc, displayLat: loc.lat, displayLon: loc.lon });
+        return;
+      }
+      const angle = (2 * Math.PI * i) / n;
+      const meters = 14;
+      const dLat = (meters / 111_320) * Math.cos(angle);
+      const dLon =
+        (meters / (111_320 * Math.cos((loc.lat * Math.PI) / 180))) *
+        Math.sin(angle);
+      out.push({
+        ...loc,
+        displayLat: loc.lat + dLat,
+        displayLon: loc.lon + dLon,
+      });
+    });
+  }
+  return out;
+}
+
+export type FmtMapDebug = {
+  tripLineColor: string;
+  getLayerIds: () => string[];
+  hasHotspotLayer: () => boolean;
+  hasTripLineLayer: () => boolean;
+  hasBreadcrumbLayer: () => boolean;
+  hasHeatmapLayer: () => boolean;
+  getSources: () => string[];
+};
 
 declare global {
   interface Window {
-    fmtMap?: TrackerMapHandle;
+    __FMT_MAP_DEBUG__?: FmtMapDebug;
+    __fmtMapInstance?: maplibregl.Map;
   }
 }
 
@@ -113,947 +116,823 @@ export function TrackerMap({
   onSelect,
   mapRef,
   historyMode,
-  history,
-  onHistorySelectionChange,
+  analysis,
+  selectedTimelineId,
+  onTimelineSelect,
   mobileSheetHeightPx = 0,
   mobileLayout = false,
   onMobileMapBackgroundTap,
   onMobileHistoryFeatureTap,
   onMobileLiveMarkerTap,
   onMobileMapUserGesture,
-}: Props) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const mapInstance = useRef<maplibregl.Map | null>(null);
-  const markersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
-  const avatarRootsRef = useRef<Map<string, Root>>(new Map());
-  const displayPos = useRef<Map<string, { lat: number; lon: number }>>(new Map());
-  const [zoom, setZoom] = useState(10);
-  const [mapReady, setMapReady] = useState(false);
-  const animRef = useRef<number | null>(null);
-  const playMarkerRef = useRef<maplibregl.Marker | null>(null);
-  const trackFitFingerprint = useRef<string | null>(null);
-  const selectionCameraKey = useRef<string | null>(null);
-  const onHistorySelectionChangeRef = useRef(onHistorySelectionChange);
-  onHistorySelectionChangeRef.current = onHistorySelectionChange;
-  const mobileLayoutRef = useRef(mobileLayout);
-  mobileLayoutRef.current = mobileLayout;
-  const onMobileMapBackgroundTapRef = useRef(onMobileMapBackgroundTap);
-  onMobileMapBackgroundTapRef.current = onMobileMapBackgroundTap;
-  const onMobileHistoryFeatureTapRef = useRef(onMobileHistoryFeatureTap);
-  onMobileHistoryFeatureTapRef.current = onMobileHistoryFeatureTap;
-  const onMobileLiveMarkerTapRef = useRef(onMobileLiveMarkerTap);
-  onMobileLiveMarkerTapRef.current = onMobileLiveMarkerTap;
-  const onMobileMapUserGestureRef = useRef(onMobileMapUserGesture);
-  onMobileMapUserGestureRef.current = onMobileMapUserGesture;
-  /** Layer feature clicks also emit a generic map click; ignore that follow-up. */
-  const historyFeatureClickAtRef = useRef(0);
-  const historyPopupRef = useRef<maplibregl.Popup | null>(null);
-  const historyRef = useRef(history);
-  historyRef.current = history;
-  const openHistoryDotPopupRef = useRef<
-    (feature: maplibregl.MapGeoJSONFeature) => void
-  >(() => {});
-  const dark = useRef(
-    typeof window !== "undefined" &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches,
-  );
+  resolvedTheme,
+  hudInsets,
+}: TrackerMapProps) {
+    const containerRef = useRef<HTMLDivElement>(null);
+    const mapInstance = useRef<maplibregl.Map | null>(null);
+    const markersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
+    const [clusterZoom, setClusterZoom] = useState(10);
+    const [mapReady, setMapReady] = useState(false);
+    const isProgrammaticMoveRef = useRef(false);
+    const programmaticTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+      null,
+    );
 
-  const visibleLocations = useMemo(() => {
-    if (!historyMode || !selectedKey) return locations;
-    return locations.filter((p) => personKey(p) === selectedKey);
-  }, [locations, historyMode, selectedKey]);
+    const mobileLayoutRef = useRef(mobileLayout);
+    const onMobileMapBackgroundTapRef = useRef(onMobileMapBackgroundTap);
+    const onMobileHistoryFeatureTapRef = useRef(onMobileHistoryFeatureTap);
+    const onMobileLiveMarkerTapRef = useRef(onMobileLiveMarkerTap);
+    const onMobileMapUserGestureRef = useRef(onMobileMapUserGesture);
+    const onTimelineSelectRef = useRef(onTimelineSelect);
 
-  const spread = useMemo(
-    () => spreadCoincident(visibleLocations),
-    [visibleLocations],
-  );
+    useEffect(() => {
+      mobileLayoutRef.current = mobileLayout;
+      onMobileMapBackgroundTapRef.current = onMobileMapBackgroundTap;
+      onMobileHistoryFeatureTapRef.current = onMobileHistoryFeatureTap;
+      onMobileLiveMarkerTapRef.current = onMobileLiveMarkerTap;
+      onMobileMapUserGestureRef.current = onMobileMapUserGesture;
+      onTimelineSelectRef.current = onTimelineSelect;
+    }, [
+      mobileLayout,
+      onMobileMapBackgroundTap,
+      onMobileHistoryFeatureTap,
+      onMobileLiveMarkerTap,
+      onMobileMapUserGesture,
+      onTimelineSelect,
+    ]);
 
-  const selectPersonFromMap = useCallback(
-    (key: string) => {
-      onSelect(key);
-      if (mobileLayoutRef.current) {
-        onMobileLiveMarkerTapRef.current?.();
+    const historyFeatureClickAtRef = useRef(0);
+    const analysisFitKeyRef = useRef<string | null>(null);
+
+    const visibleLocations = useMemo(() => {
+      if (historyMode && selectedKey) {
+        return locations.filter((p) => personKey(p) === selectedKey);
       }
-    },
-    [onSelect],
-  );
+      return locations;
+    }, [locations, historyMode, selectedKey]);
 
-  const index = useMemo(() => {
-    const sc = new Supercluster<PinProps, PinProps>({ radius: 60, maxZoom: 18 });
-    if (historyMode) {
-      sc.load([]);
-      return sc;
-    }
-    const points = spread.map((loc) => ({
-      type: "Feature" as const,
-      properties: {
-        cluster: false,
-        personKey: personKey(loc),
-        name: displayName(loc),
-        face: loc.face,
+    const spread = useMemo(
+      () => spreadCoincident(visibleLocations),
+      [visibleLocations],
+    );
+
+    const historyLocations = useMemo(() => {
+      if (!historyMode || !selectedKey) return [];
+      return locations.filter((p) => personKey(p) === selectedKey);
+    }, [locations, historyMode, selectedKey]);
+
+    const selectPersonFromMap = useCallback(
+      (key: string) => {
+        onSelect(key);
+        if (mobileLayoutRef.current) {
+          onMobileLiveMarkerTapRef.current?.();
+        }
       },
-      geometry: {
-        type: "Point" as const,
-        coordinates: [loc.displayLon, loc.displayLat],
-      },
-    }));
-    sc.load(points);
-    return sc;
-  }, [spread, historyMode]);
+      [onSelect],
+    );
 
-  useEffect(() => {
-    const map = mapInstance.current;
-    if (!map || !mapReady) return;
-    map.resize();
-  }, [mapReady, mobileSheetHeightPx, mobileLayout]);
+    const mapColors = useMemo(
+      () => mapColorsForTheme(resolvedTheme),
+      [resolvedTheme],
+    );
 
-  const insetRef = useRef({ bottom: mobileSheetHeightPx, mobile: mobileLayout });
-  insetRef.current = { bottom: mobileSheetHeightPx, mobile: mobileLayout };
-
-  const getPadding = useCallback(
-    () =>
-      mapFitPadding(
-        { bottom: insetRef.current.bottom },
-        { mobile: insetRef.current.mobile },
-      ),
-    [],
-  );
-
-  const flyTo = useCallback((lon: number, lat: number, z = 14) => {
-    mapInstance.current?.flyTo({
-      center: [lon, lat],
-      zoom: z,
-      duration: 1400,
-      essential: true,
-      curve: 1.35,
-      padding: getPadding(),
-    });
-  }, [getPadding]);
-
-  const fitAll = useCallback((locs: RecorderLocation[]) => {
-    const map = mapInstance.current;
-    if (!map || locs.length === 0) return;
-    if (locs.length === 1) {
-      flyTo(locs[0].lon, locs[0].lat, 13);
-      return;
-    }
-    const bounds = new maplibregl.LngLatBounds();
-    locs.forEach((l) => bounds.extend([l.lon, l.lat]));
-    map.fitBounds(bounds, {
-      padding: getPadding(),
-      maxZoom: 11,
-      duration: 900,
-    });
-  }, [flyTo, getPadding]);
-
-  const fitTrack = useCallback(
-    (points: TrackPoint[]) => {
-      const map = mapInstance.current;
-      if (!map || points.length === 0) return;
-      if (points.length === 1) {
-        flyTo(points[0].lon, points[0].lat, 15);
-        return;
-      }
-      const bounds = new maplibregl.LngLatBounds();
-      points.forEach((p) => bounds.extend([p.lon, p.lat]));
-      map.fitBounds(bounds, {
-        padding: getPadding(),
-        maxZoom: 14,
-        duration: 900,
-      });
-    },
-    [flyTo, getPadding],
-  );
-
-  const waitMapIdle = useCallback((): Promise<void> => {
-    const map = mapInstance.current;
-    if (!map) return Promise.resolve();
-    return new Promise((resolve) => {
-      const done = () => resolve();
-      if (!map.isMoving() && map.loaded() && map.areTilesLoaded()) {
-        done();
-        return;
-      }
-      map.once("idle", done);
-    });
-  }, []);
-
-  const focusHistoryTrack = useCallback((zoom = 15.6) => {
-    const map = mapInstance.current;
-    const pts = historyRef.current?.points;
-    if (!map || !pts?.length) return;
-    const bounds = new maplibregl.LngLatBounds();
-    pts.forEach((p) => bounds.extend([p.lon, p.lat]));
-    const center = bounds.getCenter();
-    map.jumpTo({
-      center: [center.lng, center.lat],
-      zoom,
-      bearing: 0,
-      pitch: 0,
-    });
-  }, []);
-
-  const getHistoryRenderStats = useCallback((): HistoryRenderStats | null => {
-    const map = mapInstance.current;
-    if (!map) return null;
-    const dotFeatures = map.queryRenderedFeatures({ layers: [TRACK_DOTS_LAYER] }).length;
-    const labelFeatures = map.queryRenderedFeatures({
-      layers: [TRACK_LABELS_LAYER],
-    }).length;
-    const lineFeatures =
-      map.queryRenderedFeatures({ layers: [TRACK_LAYER] }).length +
-      map.queryRenderedFeatures({ layers: [TRACK_DASHED_LAYER] }).length;
-    return {
-      zoom: map.getZoom(),
-      dotFeatures,
-      labelFeatures,
-      lineFeatures,
-    };
-  }, []);
-
-  const openFirstHistoryDotPopup = useCallback((): boolean => {
-    const map = mapInstance.current;
-    if (!map) return false;
-    const feats = map.queryRenderedFeatures({ layers: [TRACK_DOTS_LAYER] });
-    if (!feats[0]) return false;
-    openHistoryDotPopupRef.current(feats[0]);
-    return true;
-  }, []);
-
-  useEffect(() => {
-    const handle: TrackerMapHandle = {
-      flyTo,
-      fitAll,
-      fitTrack,
-      focusHistoryTrack,
-      waitMapIdle,
-      getHistoryRenderStats,
-      openFirstHistoryDotPopup,
-    };
-    if (mapRef) mapRef.current = handle;
-    if (isMockEnabled()) window.fmtMap = handle;
-    return () => {
-      if (isMockEnabled() && window.fmtMap === handle) delete window.fmtMap;
-    };
-  }, [
-    mapRef,
-    flyTo,
-    fitAll,
-    fitTrack,
-    focusHistoryTrack,
-    waitMapIdle,
-    getHistoryRenderStats,
-    openFirstHistoryDotPopup,
-  ]);
-
-  useEffect(() => {
-    if (!containerRef.current || mapInstance.current) return;
-    let cancelled = false;
-
-    void createMap(
-      containerRef.current,
-      mapStyleForColorScheme(dark.current),
-    ).then((map) => {
-      if (cancelled) {
-        map.remove();
-        return;
-      }
-      mapInstance.current = map;
-      if (typeof window !== "undefined") {
-        (window as unknown as { __fmtMapInstance?: maplibregl.Map }).__fmtMapInstance =
-          map;
-      }
-      setMapReady(true);
-      const syncZoom = () => {
-        const z = map.getZoom();
-        setZoom((prev) => (Math.abs(prev - z) > 1e-4 ? z : prev));
+    const getPadding = useCallback(() => {
+      const inset = {
+        top: hudInsets?.top ?? 0,
+        bottom: mobileLayout
+          ? Math.max(hudInsets?.bottom ?? 0, mobileSheetHeightPx)
+          : (hudInsets?.bottom ?? 0),
+        left: hudInsets?.left ?? 0,
+        right: hudInsets?.right ?? 0,
       };
-      map.on("zoom", syncZoom);
-      map.on("moveend", syncZoom);
-      const container = containerRef.current;
-      const markIdle = () => container?.setAttribute("data-map-idle", "true");
-      const clearIdle = () => container?.removeAttribute("data-map-idle");
-      map.on("idle", markIdle);
-      map.on("movestart", clearIdle);
-      map.on("dataloading", clearIdle);
-      markIdle();
-    });
+      return mapFitPadding(inset);
+    }, [hudInsets, mobileLayout, mobileSheetHeightPx]);
 
-    return () => {
-      cancelled = true;
-      const roots = avatarRootsRef.current;
-      const markers = markersRef.current;
-      roots.forEach((r) => r.unmount());
-      roots.clear();
-      markers.forEach((m) => m.remove());
-      markers.clear();
-      playMarkerRef.current?.remove();
-      mapInstance.current?.remove();
-      mapInstance.current = null;
-    };
-  }, []);
+    const runProgrammaticCamera = useCallback((fn: () => void) => {
+      isProgrammaticMoveRef.current = true;
+      if (programmaticTimerRef.current) {
+        clearTimeout(programmaticTimerRef.current);
+      }
+      fn();
+      programmaticTimerRef.current = setTimeout(() => {
+        isProgrammaticMoveRef.current = false;
+      }, 1200);
+    }, []);
 
-  const removeHistoryLayers = useCallback((map: maplibregl.Map) => {
-    for (const id of [
-      TRACK_LABELS_LAYER,
-      TRACK_DOTS_LAYER,
-      TRACK_DASHED_LAYER,
-      TRACK_LAYER,
-    ]) {
-      if (map.getLayer(id)) map.removeLayer(id);
-    }
-    for (const id of [TRACK_POINTS_SOURCE, TRACK_DASHED_SOURCE, TRACK_SOURCE]) {
-      if (map.getSource(id)) map.removeSource(id);
-    }
-  }, []);
-
-  const syncTrackLayers = useCallback(() => {
-    const map = mapInstance.current;
-    if (!map || !history?.points.length) return;
-
-    const selection = history.selection;
-    const solidGeojson = trackLegsGeoJson(
-      history.legs,
-      "solid",
-      history.timeline,
-      selection,
-    );
-    const dashedGeojson = trackLegsGeoJson(
-      history.legs,
-      "dashed",
-      history.timeline,
-      selection,
-    );
-    const pointGeojson = trackPointsGeoJson(
-      history.points,
-      history.timeline,
-      selection,
+    const flyToLonLat = useCallback(
+      (lon: number, lat: number, z = 14) => {
+        const map = mapInstance.current;
+        if (!map) return;
+        runProgrammaticCamera(() => {
+          map.flyTo({
+            center: [lon, lat],
+            zoom: z,
+            duration: 1200,
+            essential: true,
+            padding: getPadding(),
+          });
+        });
+      },
+      [getPadding, runProgrammaticCamera],
     );
 
-    const accentStroke = dark.current ? "#38bdf8" : "#1d4ed8";
-    const dimStroke = dark.current ? "#0f172a" : "#ffffff";
-
-    const apply = () => {
-      removeHistoryLayers(map);
-      map.addSource(TRACK_SOURCE, { type: "geojson", data: solidGeojson });
-      map.addLayer({
-        id: TRACK_LAYER,
-        type: "line",
-        source: TRACK_SOURCE,
-        paint: {
-          "line-color": dark.current ? "#60a5fa" : "#2563eb",
-          "line-width": selection
-            ? ["case", ["==", ["get", "selected"], 1], 8, 2.5]
-            : 5,
-          "line-opacity": selection
-            ? ["case", ["==", ["get", "selected"], 1], 1, 0.28]
-            : 0.9,
-        },
-        layout: { "line-cap": "round", "line-join": "round" },
-      });
-
-      map.addSource(TRACK_DASHED_SOURCE, {
-        type: "geojson",
-        data: dashedGeojson,
-      });
-      map.addLayer({
-        id: TRACK_DASHED_LAYER,
-        type: "line",
-        source: TRACK_DASHED_SOURCE,
-        paint: {
-          "line-color": dark.current ? "#94a3b8" : "#64748b",
-          "line-width": selection
-            ? ["case", ["==", ["get", "selected"], 1], 7, 2.5]
-            : 4,
-          "line-opacity": selection
-            ? ["case", ["==", ["get", "selected"], 1], 0.95, 0.25]
-            : 0.85,
-          "line-dasharray": [2, 2],
-        },
-        layout: { "line-cap": "round", "line-join": "round" },
-      });
-
-      map.addSource(TRACK_POINTS_SOURCE, { type: "geojson", data: pointGeojson });
-      map.addLayer({
-        id: TRACK_DOTS_LAYER,
-        type: "circle",
-        source: TRACK_POINTS_SOURCE,
-        paint: {
-          "circle-radius": selection
-            ? ["case", ["==", ["get", "selected"], 1], 9, 4]
-            : 4,
-          "circle-color": dark.current ? "#93c5fd" : "#1d4ed8",
-          "circle-stroke-width": selection
-            ? ["case", ["==", ["get", "selected"], 1], 3, 1.5]
-            : 1.5,
-          "circle-stroke-color": selection
-            ? ["case", ["==", ["get", "selected"], 1], accentStroke, dimStroke]
-            : dimStroke,
-          "circle-opacity": selection
-            ? ["case", ["==", ["get", "selected"], 1], 1, 0.55]
-            : 1,
-        },
-      });
-      map.addLayer({
-        id: TRACK_LABELS_LAYER,
-        type: "symbol",
-        source: TRACK_POINTS_SOURCE,
-        minzoom: LABEL_MIN_ZOOM,
-        layout: {
-          "text-field": ["get", "timeLabel"],
-          "text-size": 11,
-          "text-offset": [0, 1.1],
-          "text-anchor": "top",
-          "text-font": [...OFM_SYMBOL_FONT],
-          "text-allow-overlap": false,
-          "text-ignore-placement": false,
-          "text-optional": true,
-          "symbol-sort-key": ["get", "tst"],
-        },
-        paint: {
-          "text-color": dark.current ? "#e2e8f0" : "#1e293b",
-          "text-halo-color": dark.current ? "#0f172a" : "#ffffff",
-          "text-halo-width": 1.25,
-        },
-      });
-    };
-
-    if (map.isStyleLoaded()) apply();
-    else map.once("idle", apply);
-  }, [history, removeHistoryLayers]);
-
-  const trackKey = useMemo(
-    () => (history?.points ? trackFingerprint(history.points) : ""),
-    [history?.points],
-  );
-
-  const historyVisualKey = useMemo(() => {
-    if (!history?.points.length) return "";
-    const sel = history.selection
-      ? selectionKey(history.selection)
-      : "none";
-    return `${trackFingerprint(history.points)}:${sel}`;
-  }, [history?.points, history?.selection]);
-
-  useEffect(() => {
-    if (!mapReady) return;
-    const mql = window.matchMedia("(prefers-color-scheme: dark)");
-    const onScheme = () => {
+    const fitAllImpl = useCallback(() => {
       const map = mapInstance.current;
       if (!map) return;
-      const isDark = mql.matches;
-      if (isDark === dark.current) return;
-      dark.current = isDark;
-      map.setStyle(mapStyleForColorScheme(isDark));
-      map.once("idle", () => {
-        if (historyMode && history) syncTrackLayers();
-      });
-    };
-    mql.addEventListener("change", onScheme);
-    return () => mql.removeEventListener("change", onScheme);
-  }, [mapReady, historyMode, history, syncTrackLayers]);
-
-  useEffect(() => {
-    if (!mapReady) return;
-    const map = mapInstance.current;
-    if (!map) return;
-    if (historyMode && history?.points.length) {
-      syncTrackLayers();
-    } else {
-      removeHistoryLayers(map);
-      trackFitFingerprint.current = null;
-      historyPopupRef.current?.remove();
-    }
-  }, [
-    historyMode,
-    historyVisualKey,
-    mapReady,
-    syncTrackLayers,
-    removeHistoryLayers,
-    history?.points.length,
-  ]);
-
-  useEffect(() => {
-    if (!mapReady || !historyMode || !history?.points.length || !trackKey) return;
-    if (trackFitFingerprint.current === trackKey) return;
-    trackFitFingerprint.current = trackKey;
-    fitTrack(history.points);
-  }, [historyMode, trackKey, mapReady, fitTrack, history?.points]);
-
-  useEffect(() => {
-    const map = mapInstance.current;
-    if (!map || !historyMode || !history?.selection) return;
-    const key = selectionKey(history.selection);
-    if (selectionCameraKey.current === key) return;
-    selectionCameraKey.current = key;
-    const target = mapTargetForSelection(
-      history.selection,
-      history.timeline,
-      history.points,
-    );
-    if (!target) return;
-    if (target.fitPoints.length >= 2) {
+      const locs: SpreadLoc[] = spread.length
+        ? spread
+        : locations.map((l) => ({
+            ...l,
+            displayLat: l.lat,
+            displayLon: l.lon,
+          }));
+      if (!locs.length) return;
+      if (locs.length === 1) {
+        flyToLonLat(locs[0]!.displayLon, locs[0]!.displayLat, 13);
+        return;
+      }
       const bounds = new maplibregl.LngLatBounds();
-      target.fitPoints.forEach((p) => bounds.extend([p.lon, p.lat]));
-      map.fitBounds(bounds, {
-        padding: getPadding(),
-        maxZoom: history.selection.kind === "trip" ? 14 : 15.5,
-        duration: 900,
+      locs.forEach((l) => bounds.extend([l.displayLon, l.displayLat]));
+      runProgrammaticCamera(() => {
+        map.fitBounds(bounds, {
+          padding: getPadding(),
+          maxZoom: 12,
+          duration: 900,
+        });
       });
-    } else {
-      map.flyTo({
-        center: [target.lon, target.lat],
-        zoom: 15.5,
-        duration: 900,
-        essential: true,
-        padding: getPadding(),
-      });
-    }
-  }, [
-    historyMode,
-    history?.selection,
-    history?.timeline,
-    history?.points,
-    getPadding,
-    mobileSheetHeightPx,
-  ]);
+    }, [flyToLonLat, getPadding, locations, runProgrammaticCamera, spread]);
 
-  useEffect(() => {
-    if (!history?.selection) {
-      selectionCameraKey.current = null;
-    }
-  }, [history?.selection]);
-
-  useEffect(() => {
-    const map = mapInstance.current;
-    if (!map || !historyMode || !history?.playTst) return;
-    const flat = history.points;
-    if (!flat.length) return;
-    const pt =
-      flat.find((p) => p.tst >= history.playTst!) ?? flat[flat.length - 1];
-
-    if (!playMarkerRef.current) {
-      const el = document.createElement("div");
-      el.className = "fmt-playhead";
-      playMarkerRef.current = new maplibregl.Marker({ element: el, anchor: "center" })
-        .setLngLat([pt.lon, pt.lat])
-        .addTo(map);
-    } else {
-      playMarkerRef.current.setLngLat([pt.lon, pt.lat]);
-    }
-  }, [historyMode, history, mapReady]);
-
-  useEffect(() => {
-    const map = mapInstance.current;
-    if (!map || !mapReady || !historyMode) return;
-
-    const formatPopup = (
-      props: Record<string, string | number | null> | undefined,
-    ) => {
-      if (!props) return "";
-      const acc =
-        props.acc === null || props.acc === undefined
-          ? "unknown"
-          : `${props.acc} m`;
-      const addr = props.addr ? String(props.addr) : "No address";
-      return `<div class="fmt-track-popup"><strong>${props.timeLabel}</strong><br/>Accuracy: ${acc}<br/>${addr}</div>`;
-    };
-
-    const openPopup = (feature: maplibregl.MapGeoJSONFeature) => {
-      const coords = (feature.geometry as GeoJSON.Point).coordinates.slice() as [
-        number,
-        number,
-      ];
-      historyPopupRef.current?.remove();
-      historyPopupRef.current = new maplibregl.Popup({
-        closeButton: true,
-        maxWidth: "240px",
-        className: "fmt-map-popup",
-      })
-        .setLngLat(coords)
-        .setHTML(formatPopup(feature.properties))
-        .addTo(map);
-    };
-    openHistoryDotPopupRef.current = openPopup;
-
-    const pickSelection = (
-      props: Record<string, string | number | null> | undefined,
-    ) => {
-      const kind = props?.selectionKind as SelectableKind | "" | undefined;
-      const id = props?.selectionId as string | undefined;
-      if (!kind || !id) return;
-      onHistorySelectionChangeRef.current({ kind, id });
-    };
-
-    const onDotClick = (e: maplibregl.MapLayerMouseEvent) => {
-      const feat = e.features?.[0];
-      if (feat) {
-        e.preventDefault();
-        historyFeatureClickAtRef.current = performance.now();
-        pickSelection(feat.properties);
-        openPopup(feat);
-        if (mobileLayoutRef.current) {
-          onMobileHistoryFeatureTapRef.current?.();
+    const flyToPerson = useCallback(
+      (key: string) => {
+        const spreadLoc = spread.find((s) => personKey(s) === key);
+        if (spreadLoc) {
+          flyToLonLat(spreadLoc.displayLon, spreadLoc.displayLat, 14);
+          return;
         }
-      }
-    };
-    const onLineClick = (e: maplibregl.MapLayerMouseEvent) => {
-      const feat = e.features?.[0];
-      if (feat) {
-        e.preventDefault();
-        historyFeatureClickAtRef.current = performance.now();
-        pickSelection(feat.properties);
-        if (mobileLayoutRef.current) {
-          onMobileHistoryFeatureTapRef.current?.();
-        }
-      }
-    };
-    const onEnter = (e: maplibregl.MapLayerMouseEvent) => {
-      map.getCanvas().style.cursor = "pointer";
-      const feat = e.features?.[0];
-      if (feat && window.matchMedia("(hover: hover)").matches) openPopup(feat);
-    };
-    const onLeave = () => {
-      map.getCanvas().style.cursor = "";
-      if (window.matchMedia("(hover: hover)").matches) {
-        historyPopupRef.current?.remove();
-      }
-    };
-
-    const onMapClick = (e: maplibregl.MapMouseEvent) => {
-      const hits = map.queryRenderedFeatures(e.point, {
-        layers: [TRACK_DOTS_LAYER, TRACK_LAYER, TRACK_DASHED_LAYER],
-      });
-      if (hits.length > 0) return;
-      if (performance.now() - historyFeatureClickAtRef.current < 250) return;
-      onHistorySelectionChangeRef.current(null);
-      if (mobileLayoutRef.current) {
-        onMobileMapBackgroundTapRef.current?.();
-      }
-    };
-
-    map.on("click", TRACK_DOTS_LAYER, onDotClick);
-    map.on("click", TRACK_LAYER, onLineClick);
-    map.on("click", TRACK_DASHED_LAYER, onLineClick);
-    map.on("mouseenter", TRACK_DOTS_LAYER, onEnter);
-    map.on("mouseleave", TRACK_DOTS_LAYER, onLeave);
-    map.on("mouseenter", TRACK_LAYER, () => {
-      map.getCanvas().style.cursor = "pointer";
-    });
-    map.on("mouseenter", TRACK_DASHED_LAYER, () => {
-      map.getCanvas().style.cursor = "pointer";
-    });
-    map.on("mouseleave", TRACK_LAYER, onLeave);
-    map.on("mouseleave", TRACK_DASHED_LAYER, onLeave);
-    map.on("click", onMapClick);
-
-    return () => {
-      map.off("click", TRACK_DOTS_LAYER, onDotClick);
-      map.off("click", TRACK_LAYER, onLineClick);
-      map.off("click", TRACK_DASHED_LAYER, onLineClick);
-      map.off("mouseenter", TRACK_DOTS_LAYER, onEnter);
-      map.off("mouseleave", TRACK_DOTS_LAYER, onLeave);
-      map.off("mouseleave", TRACK_LAYER, onLeave);
-      map.off("mouseleave", TRACK_DASHED_LAYER, onLeave);
-      map.off("click", onMapClick);
-      historyPopupRef.current?.remove();
-    };
-  }, [historyMode, mapReady, historyVisualKey]);
-
-  useEffect(() => {
-    const map = mapInstance.current;
-    if (!map || !mapReady || !mobileLayout || historyMode) return;
-
-    const onMapClick = () => {
-      onMobileMapBackgroundTapRef.current?.();
-    };
-    map.on("click", onMapClick);
-    return () => {
-      map.off("click", onMapClick);
-    };
-  }, [mapReady, mobileLayout, historyMode]);
-
-  useEffect(() => {
-    const map = mapInstance.current;
-    if (!map || !mapReady || !mobileLayout) return;
-
-    const onUserGesture = (e: maplibregl.MapLibreEvent) => {
-      if (!e.originalEvent) return;
-      onMobileMapUserGestureRef.current?.();
-    };
-
-    map.on("movestart", onUserGesture);
-    map.on("zoomstart", onUserGesture);
-    map.on("rotatestart", onUserGesture);
-    return () => {
-      map.off("movestart", onUserGesture);
-      map.off("zoomstart", onUserGesture);
-      map.off("rotatestart", onUserGesture);
-    };
-  }, [mapReady, mobileLayout]);
-
-  const mountAvatar = (mount: HTMLElement, loc: SpreadLocation) => {
-    const key = personKey(loc);
-    let root = avatarRootsRef.current.get(key);
-    if (!root) {
-      root = createRoot(mount);
-      avatarRootsRef.current.set(key, root);
-    }
-    root.render(
-      <Avatar name={displayName(loc)} face={loc.face} size={MAP_AVATAR_PX} />,
+        const loc = locations.find((s) => personKey(s) === key);
+        if (loc) flyToLonLat(loc.lon, loc.lat, 14);
+      },
+      [flyToLonLat, locations, spread],
     );
-  };
 
-  const buildClusterEl = (
-    members: { name: string; face?: string }[],
-    count: number,
-  ) => {
-    const el = document.createElement("div");
-    el.className = "fmt-marker";
-    const cluster = document.createElement("div");
-    cluster.className = "fmt-cluster";
-    const stack = document.createElement("div");
-    stack.className = "fmt-stack";
-    members.slice(0, 3).forEach((m, i) => {
-      const item = document.createElement("div");
-      item.className = "fmt-stack-item";
-      item.style.setProperty("--i", String(i));
-      const src = faceDataUrl(m.face);
-      if (src) {
-        const img = document.createElement("img");
-        img.src = src;
-        img.alt = "";
-        img.width = CLUSTER_FACE_PX;
-        img.height = CLUSTER_FACE_PX;
-        item.appendChild(img);
-      } else {
-        item.textContent = m.name
-          .split(/\s+/)
-          .map((w) => w[0])
-          .join("")
-          .slice(0, 2)
-          .toUpperCase();
+    const flyToStop = useCallback(
+      (lat: number, lon: number) => {
+        flyToLonLat(lon, lat, 15.5);
+      },
+      [flyToLonLat],
+    );
+
+    const flyToGap = useCallback(
+      (gap: GapSegment) => {
+        const map = mapInstance.current;
+        if (!map) return;
+        const bounds = gapBounds(gap);
+        if (!bounds) return;
+        const b = new maplibregl.LngLatBounds(bounds[0], bounds[1]);
+        runProgrammaticCamera(() => {
+          map.fitBounds(b, {
+            padding: getPadding(),
+            maxZoom: 14,
+            duration: 900,
+          });
+        });
+      },
+      [getPadding, runProgrammaticCamera],
+    );
+
+    useEffect(() => {
+      const handle: TrackerMapHandle = {
+        fitAll: fitAllImpl,
+        flyToPerson,
+        flyToStop,
+        flyToGap,
+      };
+      if (mapRef) mapRef.current = handle;
+      return () => {
+        if (mapRef?.current === handle) mapRef.current = null;
+      };
+    }, [mapRef, fitAllImpl, flyToPerson, flyToStop, flyToGap]);
+
+    const index = useMemo(() => {
+      const sc = new Supercluster<PinProps, PinProps>({
+        radius: 60,
+        maxZoom: 18,
+      });
+      if (historyMode && selectedKey) {
+        sc.load([]);
+        return sc;
       }
-      stack.appendChild(item);
-    });
-    const badge = document.createElement("span");
-    badge.className = "fmt-cluster-count";
-    badge.textContent = String(count);
-    cluster.append(stack, badge);
-    el.appendChild(cluster);
-    return el;
-  };
+      const points = spread.map((loc) => ({
+        type: "Feature" as const,
+        properties: {
+          cluster: false,
+          personKey: personKey(loc),
+          name: displayName(loc),
+          face: loc.face,
+          fresh: isLocationFresh(loc.tst),
+        },
+        geometry: {
+          type: "Point" as const,
+          coordinates: [loc.displayLon, loc.displayLat],
+        },
+      }));
+      sc.load(points);
+      return sc;
+    }, [spread, historyMode, selectedKey]);
 
-  useEffect(() => {
-    const map = mapInstance.current;
-    if (!mapReady || !map) return;
+    const installDebugHook = useCallback((map: maplibregl.Map) => {
+      if (!detectMockMode() && !isMockEnabled()) return;
+      const debug: FmtMapDebug = {
+        tripLineColor: mapColors.route,
+        getLayerIds: () => map.getStyle().layers?.map((l) => l.id) ?? [],
+        hasHotspotLayer: () => Boolean(map.getLayer(LAYER.hotspotsHeatmap)),
+        hasHeatmapLayer: () => Boolean(map.getLayer(LAYER.hotspotsHeatmap)),
+        hasTripLineLayer: () => Boolean(map.getLayer(LAYER.tripsLine)),
+        hasBreadcrumbLayer: () => Boolean(map.getLayer(LAYER.breadcrumbs)),
+        getSources: () => Object.keys(map.getStyle().sources ?? {}),
+      };
+      window.__FMT_MAP_DEBUG__ = debug;
+    }, [mapColors.route]);
 
-    if (historyMode) {
-      const active = new Set<string>();
-      if (spread.length === 1) {
-        const loc = spread[0];
-        const key = personKey(loc);
-        active.add(key);
+    const themeOnMapRef = useRef<typeof resolvedTheme | null>(null);
+
+    useEffect(() => {
+      if (!containerRef.current || mapInstance.current) return;
+      let cancelled = false;
+      void createMap(containerRef.current, resolvedTheme).then((map) => {
+        if (cancelled) {
+          map.remove();
+          return;
+        }
+        mapInstance.current = map;
+        window.__fmtMapInstance = map;
+        installDebugHook(map);
+        setMapReady(true);
+        const syncZoom = () =>
+          setClusterZoom(Math.floor(map.getZoom()));
+        map.on("zoomend", syncZoom);
+        map.on("moveend", syncZoom);
+        map.on("moveend", () => {
+          if (isProgrammaticMoveRef.current) {
+            isProgrammaticMoveRef.current = false;
+          }
+        });
+        syncZoom();
+        themeOnMapRef.current = resolvedTheme;
+      });
+      return () => {
+        cancelled = true;
+        // Unmount: clear every marker registered on this map instance.
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshot at teardown
+        const markers = markersRef.current;
+        markers.forEach((m) => m.remove());
+        markers.clear();
+        const removed = mapInstance.current;
+        removed?.remove();
+        mapInstance.current = null;
+        if (removed && window.__fmtMapInstance === removed) {
+          delete window.__fmtMapInstance;
+        }
+        if (window.__FMT_MAP_DEBUG__) delete window.__FMT_MAP_DEBUG__;
+      };
+    }, [installDebugHook, resolvedTheme]);
+
+    const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    useEffect(() => {
+      const map = mapInstance.current;
+      if (!map || !mapReady) return;
+      if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
+      resizeTimerRef.current = setTimeout(() => map.resize(), 120);
+    }, [mapReady, mobileSheetHeightPx, mobileLayout, hudInsets]);
+
+    const pushHistoryToMap = useCallback(() => {
+      const map = mapInstance.current;
+      if (!map || !mapReady || !historyMode || !analysis) return;
+      const hotspots = buildHotspotsGeoJson(analysis.hotspots);
+      const stops = buildStopsGeoJson(analysis.stops, {
+        selectedId: selectedTimelineId,
+      });
+      const trips = buildTripsGeoJson(
+        analysis.trips,
+        historyLocations,
+        selectedTimelineId,
+      );
+      const gaps = buildGapsGeoJson(
+        analysis.gaps,
+        selectedTimelineId,
+        mapColors.gapLine,
+      );
+      const breadcrumbs = buildBreadcrumbsGeoJson(historyLocations);
+      syncHistoryGeoJson(
+        map,
+        { hotspots, stops, trips, gaps, breadcrumbs },
+        mapColors,
+      );
+      installDebugHook(map);
+    }, [
+      analysis,
+      historyLocations,
+      historyMode,
+      installDebugHook,
+      mapColors,
+      mapReady,
+      selectedTimelineId,
+    ]);
+
+    useEffect(() => {
+      const map = mapInstance.current;
+      if (!map || !mapReady) return;
+      if (themeOnMapRef.current === resolvedTheme) return;
+      themeOnMapRef.current = resolvedTheme;
+      const style = resolveBasemapStyle(resolvedTheme);
+      map.setStyle(style, { diff: false });
+      map.once("style.load", () => {
+        map.once("idle", () => {
+          pushHistoryToMap();
+          installDebugHook(map);
+        });
+      });
+    }, [resolvedTheme, mapReady, pushHistoryToMap, installDebugHook]);
+
+    const historyFitKey = useMemo(() => {
+      if (!analysis) return "";
+      return `${analysis.deviceKey}:${analysis.fromTst}:${analysis.toTst}`;
+    }, [analysis]);
+
+    useEffect(() => {
+      const map = mapInstance.current;
+      if (!map || !mapReady) return;
+      if (historyMode && analysis) {
+        pushHistoryToMap();
+      } else {
+        clearHistoryGeoJson(map);
+        analysisFitKeyRef.current = null;
+      }
+    }, [
+      analysis,
+      historyFitKey,
+      historyMode,
+      historyLocations,
+      mapReady,
+      pushHistoryToMap,
+      selectedTimelineId,
+    ]);
+
+    useEffect(() => {
+      if (!mapReady || !historyMode || !analysis) return;
+      if (analysisFitKeyRef.current === historyFitKey) return;
+      analysisFitKeyRef.current = historyFitKey;
+      const bounds = computeAnalysisBounds(analysis, historyLocations);
+      const map = mapInstance.current;
+      if (!map || !bounds) return;
+      runProgrammaticCamera(() => {
+        map.fitBounds(bounds, {
+          padding: getPadding(),
+          maxZoom: 14,
+          duration: 900,
+        });
+      });
+    }, [
+      analysis,
+      getPadding,
+      historyLocations,
+      historyMode,
+      historyFitKey,
+      mapReady,
+      runProgrammaticCamera,
+    ]);
+
+    useEffect(() => {
+      const map = mapInstance.current;
+      if (!map || !mapReady || !historyMode || !analysis) return;
+
+      const onStopClick = (e: maplibregl.MapLayerMouseEvent) => {
+        const feat = e.features?.[0];
+        const id = feat?.properties?.id as string | undefined;
+        if (!id) return;
+        e.preventDefault();
+        historyFeatureClickAtRef.current = performance.now();
+        onTimelineSelectRef.current({ kind: "stop", id });
+        if (mobileLayoutRef.current) {
+          onMobileHistoryFeatureTapRef.current?.();
+        }
+      };
+
+      const onTripClick = (e: maplibregl.MapLayerMouseEvent) => {
+        const feat = e.features?.[0];
+        const id = feat?.properties?.id as string | undefined;
+        if (!id) return;
+        e.preventDefault();
+        historyFeatureClickAtRef.current = performance.now();
+        onTimelineSelectRef.current({ kind: "trip", id });
+        if (mobileLayoutRef.current) {
+          onMobileHistoryFeatureTapRef.current?.();
+        }
+      };
+
+      const onGapClick = (e: maplibregl.MapLayerMouseEvent) => {
+        const feat = e.features?.[0];
+        const id = feat?.properties?.id as string | undefined;
+        if (!id) return;
+        e.preventDefault();
+        historyFeatureClickAtRef.current = performance.now();
+        onTimelineSelectRef.current({ kind: "gap", id });
+        if (mobileLayoutRef.current) {
+          onMobileHistoryFeatureTapRef.current?.();
+        }
+      };
+
+      const onEnter = () => {
+        map.getCanvas().style.cursor = "pointer";
+      };
+      const onLeave = () => {
+        map.getCanvas().style.cursor = "";
+      };
+
+      const popup = new maplibregl.Popup({
+        closeButton: false,
+        closeOnClick: false,
+        className: "fmt-crumb-popup",
+        offset: 8,
+      });
+
+      const crumbTip = (tst: number, acc: number | null) => {
+        const time = new Date(tst * 1000).toLocaleString([], {
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+        });
+        const accLine =
+          acc != null && Number.isFinite(acc)
+            ? ` · ±${Math.round(acc)}m`
+            : "";
+        return `${time}${accLine}`;
+      };
+
+      const onCrumbEnter = (e: maplibregl.MapLayerMouseEvent) => {
+        const feat = e.features?.[0];
+        const tst = Number(feat?.properties?.tst);
+        if (!Number.isFinite(tst)) return;
+        const acc = feat?.properties?.acc;
+        const accNum =
+          acc === null || acc === undefined ? null : Number(acc);
+        popup
+          .setLngLat(e.lngLat)
+          .setHTML(
+            `<span class="fmt-crumb-tip">${crumbTip(tst, accNum)}</span>`,
+          )
+          .addTo(map);
+        map.getCanvas().style.cursor = "pointer";
+      };
+      const onCrumbLeave = () => {
+        popup.remove();
+        map.getCanvas().style.cursor = "";
+      };
+      const onCrumbClick = (e: maplibregl.MapLayerMouseEvent) => {
+        const feat = e.features?.[0];
+        const tst = Number(feat?.properties?.tst);
+        if (!Number.isFinite(tst)) return;
+        e.preventDefault();
+        popup
+          .setLngLat(e.lngLat)
+          .setHTML(
+            `<span class="fmt-crumb-tip">${crumbTip(
+              tst,
+              Number(feat?.properties?.acc) || null,
+            )}</span>`,
+          )
+          .addTo(map);
+      };
+
+      map.on("click", LAYER.stopsBubble, onStopClick);
+      map.on("click", LAYER.tripsLine, onTripClick);
+      map.on("click", LAYER.gapsLine, onGapClick);
+      map.on("click", LAYER.breadcrumbs, onCrumbClick);
+      map.on("mouseenter", LAYER.stopsBubble, onEnter);
+      map.on("mouseleave", LAYER.stopsBubble, onLeave);
+      map.on("mouseenter", LAYER.tripsLine, onEnter);
+      map.on("mouseleave", LAYER.tripsLine, onLeave);
+      map.on("mouseenter", LAYER.gapsLine, onEnter);
+      map.on("mouseleave", LAYER.gapsLine, onLeave);
+      map.on("mouseenter", LAYER.breadcrumbs, onCrumbEnter);
+      map.on("mouseleave", LAYER.breadcrumbs, onCrumbLeave);
+
+      return () => {
+        popup.remove();
+        map.off("click", LAYER.stopsBubble, onStopClick);
+        map.off("click", LAYER.tripsLine, onTripClick);
+        map.off("click", LAYER.gapsLine, onGapClick);
+        map.off("click", LAYER.breadcrumbs, onCrumbClick);
+        map.off("mouseenter", LAYER.stopsBubble, onEnter);
+        map.off("mouseleave", LAYER.stopsBubble, onLeave);
+        map.off("mouseenter", LAYER.tripsLine, onEnter);
+        map.off("mouseleave", LAYER.tripsLine, onLeave);
+        map.off("mouseenter", LAYER.gapsLine, onEnter);
+        map.off("mouseleave", LAYER.gapsLine, onLeave);
+        map.off("mouseenter", LAYER.breadcrumbs, onCrumbEnter);
+        map.off("mouseleave", LAYER.breadcrumbs, onCrumbLeave);
+      };
+    }, [analysis, historyMode, mapReady]);
+
+    useEffect(() => {
+      const map = mapInstance.current;
+      if (!map || !mapReady) return;
+
+      const onMapClick = (e: maplibregl.MapMouseEvent) => {
+        if (performance.now() - historyFeatureClickAtRef.current < 400) return;
+        const feats = map.queryRenderedFeatures(e.point, {
+          layers: [
+            LAYER.stopsBubble,
+            LAYER.tripsLine,
+            LAYER.gapsLine,
+            LAYER.breadcrumbs,
+          ],
+        });
+        if (feats.length) return;
+        if (mobileLayoutRef.current) {
+          onMobileMapBackgroundTapRef.current?.();
+        }
+      };
+      map.on("click", onMapClick);
+      return () => {
+        map.off("click", onMapClick);
+      };
+    }, [mapReady]);
+
+    useEffect(() => {
+      const map = mapInstance.current;
+      if (!map || !mapReady) return;
+
+      const onUserGesture = (e: maplibregl.MapLibreEvent) => {
+        if (!e.originalEvent) return;
+        if (isProgrammaticMoveRef.current) return;
+        onMobileMapUserGestureRef.current?.();
+      };
+
+      map.on("dragstart", onUserGesture);
+      map.on("zoomstart", onUserGesture);
+      map.on("rotatestart", onUserGesture);
+      map.on("touchstart", onUserGesture);
+      return () => {
+        map.off("dragstart", onUserGesture);
+        map.off("zoomstart", onUserGesture);
+        map.off("rotatestart", onUserGesture);
+        map.off("touchstart", onUserGesture);
+      };
+    }, [mapReady]);
+
+    const updatePinEl = useCallback(
+      (pin: HTMLElement, loc: SpreadLoc, selected: boolean) => {
+        pin.className = selected ? "fmt-pin-selected" : "fmt-pin";
+        pin.style.borderColor = selected ? mapColors.amber : mapColors.seaGlass;
+        pin.style.background = `linear-gradient(145deg, ${mapColors.navy}, ${mapColors.abyss})`;
+        const freshDot = pin.querySelector("[data-fresh-dot]");
+        if (isLocationFresh(loc.tst)) {
+          if (!freshDot) {
+            const dot = document.createElement("span");
+            dot.dataset.freshDot = "1";
+            dot.style.cssText = [
+              "position:absolute;right:0;bottom:0;width:10px;height:10px;border-radius:9999px;",
+              `background:var(--c2-green-ink);border:2px solid ${mapColors.markerStroke};`,
+            ].join("");
+            pin.appendChild(dot);
+          }
+        } else {
+          freshDot?.remove();
+        }
+      },
+      [mapColors],
+    );
+
+    const buildPinEl = useCallback(
+      (loc: SpreadLoc, selected: boolean) => {
         const el = document.createElement("div");
         el.className = "fmt-marker";
+        el.dataset.testid = "tracker-person-marker";
         const pin = document.createElement("div");
-        pin.className = "fmt-pin fmt-selected";
-        const mount = document.createElement("div");
-        mount.className = "fmt-avatar-mount";
-        pin.appendChild(mount);
+        pin.style.cssText = [
+          "width:32px;height:32px;border-radius:9999px;display:flex;align-items:center;justify-content:center;",
+          "border:2px solid;",
+          "box-shadow:0 4px 14px rgba(0,0,0,0.35);position:relative;",
+        ].join("");
+        const faceSrc = faceDataUrl(loc.face);
+        if (faceSrc) {
+          const img = document.createElement("img");
+          img.src = faceSrc;
+          img.alt = "";
+          img.style.cssText =
+            "width:28px;height:28px;border-radius:9999px;object-fit:cover;";
+          pin.appendChild(img);
+        } else {
+          const span = document.createElement("span");
+          span.textContent = initials(displayName(loc));
+          span.style.cssText = `font:700 12px system-ui;color:${mapColors.seaGlass}`;
+          pin.appendChild(span);
+        }
+        updatePinEl(pin, loc, selected);
         el.appendChild(pin);
-        mountAvatar(mount, loc);
-        upsertMarker(
-          markersRef.current.get(key),
-          key,
-          loc.displayLon,
-          loc.displayLat,
-          el,
-          map,
-          markersRef,
-          () => selectPersonFromMap(key),
-        );
-      }
-      markersRef.current.forEach((m, id) => {
-        if (!active.has(id)) {
+        return el;
+      },
+      [mapColors.seaGlass, updatePinEl],
+    );
+
+    const buildClusterEl = useCallback(
+      (count: number) => {
+        const el = document.createElement("div");
+        el.dataset.testid = "tracker-cluster-marker";
+        const cluster = document.createElement("div");
+        cluster.style.cssText = [
+          "min-width:28px;height:28px;padding:0 8px;border-radius:9999px;",
+          "display:flex;align-items:center;justify-content:center;",
+          `background:linear-gradient(145deg, ${mapColors.seaGlass}, ${mapColors.seaGlass});`,
+          `color:${mapColors.abyss};font:800 12px system-ui;`,
+          "box-shadow:0 4px 16px rgba(43,212,200,0.35);",
+        ].join("");
+        cluster.textContent = String(count);
+        el.appendChild(cluster);
+        return el;
+      },
+      [mapColors],
+    );
+
+    const upsertMarker = useCallback(
+      (
+        existing: maplibregl.Marker | undefined,
+        id: string,
+        lon: number,
+        lat: number,
+        element: HTMLElement,
+        map: maplibregl.Map,
+        onClick: () => void,
+      ) => {
+        const hit =
+          element.querySelector<HTMLElement>("[class*='fmt-pin']") ??
+          element.firstElementChild;
+        if (hit instanceof HTMLElement) {
+          hit.style.cursor = "pointer";
+          let arm: { x: number; y: number } | null = null;
+          hit.onpointerdown = (e) => {
+            arm = { x: e.clientX, y: e.clientY };
+          };
+          hit.onpointerup = (e) => {
+            if (!arm) return;
+            const moved = Math.hypot(e.clientX - arm.x, e.clientY - arm.y);
+            arm = null;
+            if (moved < 8) {
+              e.stopPropagation();
+              onClick();
+            }
+          };
+        }
+        if (existing) {
+          existing.setLngLat([lon, lat]);
+          const pin = element.querySelector<HTMLElement>(".fmt-pin, .fmt-pin-selected");
+          const existingPin = existing.getElement().querySelector<HTMLElement>(
+            ".fmt-pin, .fmt-pin-selected",
+          );
+          if (pin && existingPin && pin !== existingPin) {
+            existingPin.replaceWith(pin);
+          }
+          return existing;
+        }
+        const marker = new maplibregl.Marker({ element, anchor: "center" })
+          .setLngLat([lon, lat])
+          .addTo(map);
+        markersRef.current.set(id, marker);
+        return marker;
+      },
+      [],
+    );
+
+    useEffect(() => {
+      const map = mapInstance.current;
+      if (!map || !mapReady) return;
+
+      if (historyMode && selectedKey) {
+        markersRef.current.forEach((m, id) => {
+          if (!id.startsWith("live-")) return;
           m.remove();
+          markersRef.current.delete(id);
+        });
+        const loc = spread[0];
+        if (loc) {
+          const el = buildPinEl(loc, true);
+          upsertMarker(
+            markersRef.current.get(`live-${personKey(loc)}`),
+            `live-${personKey(loc)}`,
+            loc.displayLon,
+            loc.displayLat,
+            el,
+            map,
+            () => selectPersonFromMap(personKey(loc)),
+          );
+        }
+        return;
+      }
+
+      const bounds = map.getBounds();
+      const bbox: [number, number, number, number] = [
+        bounds.getWest(),
+        bounds.getSouth(),
+        bounds.getEast(),
+        bounds.getNorth(),
+      ];
+      const clusters = index.getClusters(bbox, clusterZoom);
+      const active = new Set<string>();
+
+      clusters.forEach((feat) => {
+        const [lon, lat] = feat.geometry.coordinates as [number, number];
+        const props = feat.properties as PinProps & {
+          cluster_id?: number;
+          point_count?: number;
+        };
+
+        if (props.cluster && props.cluster_id !== undefined) {
+          const count = props.point_count ?? 2;
+          const el = buildClusterEl(count);
+          const id = `c-${props.cluster_id}`;
+          upsertMarker(
+            markersRef.current.get(id),
+            id,
+            lon,
+            lat,
+            el,
+            map,
+            () =>
+              runProgrammaticCamera(() =>
+                map.flyTo({
+                  center: [lon, lat],
+                  zoom: map.getZoom() + 2,
+                  duration: 700,
+                  essential: true,
+                }),
+              ),
+          );
+          active.add(id);
+          return;
+        }
+
+        const key = props.personKey!;
+        const loc = spread.find((s) => personKey(s) === key);
+        if (!loc) return;
+        const markerId = key;
+        const marker = markersRef.current.get(markerId);
+        if (marker) {
+          marker.setLngLat([lon, lat]);
+          const pin = marker
+            .getElement()
+            .querySelector<HTMLElement>(".fmt-pin, .fmt-pin-selected");
+          if (pin) updatePinEl(pin, loc, selectedKey === key);
+        } else {
+          const el = buildPinEl(loc, selectedKey === key);
+          upsertMarker(
+            undefined,
+            markerId,
+            lon,
+            lat,
+            el,
+            map,
+            () => selectPersonFromMap(key),
+          );
+        }
+        active.add(key);
+      });
+
+      markersRef.current.forEach((marker, id) => {
+        if (!active.has(id) && !id.startsWith("live-")) {
+          marker.remove();
           markersRef.current.delete(id);
         }
       });
-      return;
-    }
+    }, [
+      buildClusterEl,
+      buildPinEl,
+      historyMode,
+      index,
+      mapReady,
+      runProgrammaticCamera,
+      selectPersonFromMap,
+      selectedKey,
+      spread,
+      upsertMarker,
+      updatePinEl,
+      clusterZoom,
+    ]);
 
-    const bounds = map.getBounds();
-    const bbox: [number, number, number, number] = [
-      bounds.getWest(),
-      bounds.getSouth(),
-      bounds.getEast(),
-      bounds.getNorth(),
-    ];
-    const clusters = index.getClusters(bbox, Math.floor(zoom));
-    const active = new Set<string>();
-
-    clusters.forEach((feat) => {
-      const [lon, lat] = feat.geometry.coordinates as [number, number];
-      const props = feat.properties as PinProps & {
-        cluster_id?: number;
-        point_count?: number;
-      };
-
-      if (props.cluster && props.cluster_id !== undefined) {
-        const leaves = index.getLeaves(props.cluster_id, 3) as GeoJSON.Feature<
-          GeoJSON.Point,
-          PinProps
-        >[];
-        const members = leaves.map((f) => ({
-          name: f.properties.name ?? "",
-          face: f.properties.face,
-        }));
-        const count = props.point_count ?? members.length;
-        const el = buildClusterEl(members, count);
-        const id = `c-${props.cluster_id}`;
-        upsertMarker(
-          markersRef.current.get(id),
-          id,
-          lon,
-          lat,
-          el,
-          map,
-          markersRef,
-          () =>
-            map.flyTo({
-              center: [lon, lat],
-              zoom: map.getZoom() + 2,
-              duration: 700,
-              essential: true,
-            }),
-        );
-        active.add(id);
-        return;
-      }
-
-      const key = props.personKey!;
-      const loc = spread.find((s) => personKey(s) === key)!;
-      if (!loc) return;
-      const el = document.createElement("div");
-      el.className = "fmt-marker";
-      const pin = document.createElement("div");
-      pin.className = `fmt-pin ${selectedKey === key ? "fmt-selected" : ""}`;
-      const mount = document.createElement("div");
-      mount.className = "fmt-avatar-mount";
-      pin.appendChild(mount);
-      mountAvatar(mount, loc);
-      const lbl = document.createElement("div");
-      lbl.className = `fmt-label ${selectedKey === key ? "fmt-label-show" : ""}`;
-      lbl.innerHTML = `<div class="fmt-label-name">${displayName(loc)}</div><div class="fmt-label-sub">${formatRelativeTime(loc.tst)}</div>`;
-      el.append(pin, lbl);
-      upsertMarker(
-        markersRef.current.get(key),
-        key,
-        lon,
-        lat,
-        el,
-        map,
-        markersRef,
-        () => selectPersonFromMap(key),
-      );
-      active.add(key);
-    });
-
-    markersRef.current.forEach((marker, id) => {
-      if (!active.has(id)) {
-        marker.remove();
-        markersRef.current.delete(id);
-        avatarRootsRef.current.get(id)?.unmount();
-        avatarRootsRef.current.delete(id);
-      }
-    });
-  }, [index, zoom, spread, selectedKey, selectPersonFromMap, mapReady, historyMode]);
-
-  useEffect(() => {
-    for (const loc of spread) {
-      const key = personKey(loc);
-      const prev = displayPos.current.get(key) ?? {
-        lat: loc.displayLat,
-        lon: loc.displayLon,
-      };
-      displayPos.current.set(key, prev);
-    }
-
-    const tick = () => {
-      let moving = false;
-      for (const loc of spread) {
-        const key = personKey(loc);
-        const cur = displayPos.current.get(key);
-        if (!cur) continue;
-        const nlat = smoothTowards(cur.lat, loc.displayLat, 0.18);
-        const nlon = smoothTowards(cur.lon, loc.displayLon, 0.18);
-        if (Math.abs(nlat - cur.lat) > 1e-7 || Math.abs(nlon - cur.lon) > 1e-7) {
-          moving = true;
-        }
-        displayPos.current.set(key, { lat: nlat, lon: nlon });
-        markersRef.current.get(key)?.setLngLat([nlon, nlat]);
-      }
-      if (moving) animRef.current = requestAnimationFrame(tick);
-      else animRef.current = null;
-    };
-    if (animRef.current === null) animRef.current = requestAnimationFrame(tick);
-    return () => {
-      if (animRef.current) cancelAnimationFrame(animRef.current);
-    };
-  }, [spread]);
-
-  return (
-    <div
-      id="fmt-map-container"
-      className="relative h-full w-full bg-[var(--map-fallback)]"
-    >
+    return (
       <div
-        ref={containerRef}
-        className="h-full w-full"
-        role="application"
-        aria-label="Map"
-      />
-    </div>
-  );
-}
-
-function upsertMarker(
-  existing: maplibregl.Marker | undefined,
-  id: string,
-  lon: number,
-  lat: number,
-  element: HTMLElement,
-  map: maplibregl.Map,
-  store: React.MutableRefObject<Map<string, maplibregl.Marker>>,
-  onClick: () => void,
-) {
-  element.style.pointerEvents = "none";
-  const hit = element.querySelector<HTMLElement>(".fmt-pin, .fmt-cluster");
-  if (hit) {
-    hit.style.pointerEvents = "auto";
-    let arm: { x: number; y: number } | null = null;
-    hit.onpointerdown = (e) => {
-      arm = { x: e.clientX, y: e.clientY };
-    };
-    hit.onpointerup = (e) => {
-      if (!arm) return;
-      const moved = Math.hypot(e.clientX - arm.x, e.clientY - arm.y);
-      arm = null;
-      if (moved < 8) {
-        e.stopPropagation();
-        onClick();
-      }
-    };
-  }
-  if (existing) {
-    existing.setLngLat([lon, lat]);
-    store.current.set(id, existing);
-    return existing;
-  }
-  const marker = new maplibregl.Marker({ element, anchor: "center" })
-    .setLngLat([lon, lat])
-    .addTo(map);
-  store.current.set(id, marker);
-  return marker;
+        id="fmt-map-container"
+        data-testid="tracker-map"
+        data-map-ready={mapReady ? "true" : "false"}
+        className="relative h-full w-full bg-[var(--c2-map-fallback)]"
+      >
+        <div
+          ref={containerRef}
+          className="h-full w-full"
+          role="application"
+          aria-label="Map"
+        />
+      </div>
+    );
 }

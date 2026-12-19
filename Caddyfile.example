@@ -1,0 +1,37 @@
+# Copy to Caddyfile before first run:
+#   cp Caddyfile.example Caddyfile
+#
+# Caddy serves the static Next.js export and proxies Recorder + optional Places API.
+
+{
+	# MapLibre worker bundles use .js
+	mime .js application/javascript
+}
+
+:{$CADDY_PORT:8080} {
+	encode gzip zstd
+
+	@api path /api/*
+	@ws path /ws/*
+	@places path /places-api/*
+
+	handle @api {
+		reverse_proxy recorder:{$OTR_PORT:8083}
+	}
+	handle @ws {
+		reverse_proxy recorder:{$OTR_PORT:8083}
+	}
+
+	handle @places {
+		reverse_proxy places:8090
+	}
+
+	# Stock Recorder UI (handy while debugging MQTT)
+	handle_path /map* {
+		reverse_proxy recorder:{$OTR_PORT:8083}
+	}
+
+	root * /srv/www
+	try_files {path} {path}/ /index.html
+	file_server
+}

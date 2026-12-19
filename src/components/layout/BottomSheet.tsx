@@ -7,34 +7,18 @@ import {
   useImperativeHandle,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
+import clsx from "clsx";
+import type { BottomSheetHandle, BottomSheetProps, SheetSnap } from "@/types/contracts";
 import {
-  isExpanded,
+  isSheetExpanded,
   nearestSnap,
   readStoredSnap,
+  sheetSnapDataAttr,
   snapToHeightPx,
   storeSnap,
   toggleHandleTap,
-  type SheetSnap,
-} from "@/lib/layout/bottomSheetSnap";
-
-export type BottomSheetHandle = {
-  expandForTimeline: () => void;
-  minimize: () => void;
-  expandToHalf: () => void;
-  getSnap: () => SheetSnap;
-};
-
-type Props = {
-  children: ReactNode;
-  title: string;
-  /** Shown under the title when minimized (e.g. selected history row). */
-  minimizedPeek?: string | null;
-  mock?: boolean;
-  onFitAll?: () => void;
-  onHeightChange?: (heightPx: number, snap: SheetSnap) => void;
-};
+} from "./sheetSnap";
 
 function readSafeAreaBottom(): number {
   if (typeof window === "undefined") return 0;
@@ -47,15 +31,13 @@ function readSafeAreaBottom(): number {
   return h;
 }
 
-export const BottomSheet = forwardRef<BottomSheetHandle, Props>(
-  function BottomSheet(
-    { children, title, minimizedPeek, mock, onFitAll, onHeightChange },
-    ref,
-  ) {
+export const BottomSheet = forwardRef<BottomSheetHandle, BottomSheetProps>(
+  function BottomSheet({ children, barPeek, onHeightChange, sheetRef }, ref) {
     const viewportH = useRef(800);
     const safeBottom = useRef(0);
     const [snap, setSnapState] = useState<SheetSnap>("half");
     const [heightPx, setHeightPx] = useState(400);
+    const [dragging, setDragging] = useState(false);
     const heightRef = useRef(heightPx);
     const snapRef = useRef(snap);
     const dragRef = useRef<{ startY: number; startHeight: number } | null>(null);
@@ -70,23 +52,26 @@ export const BottomSheet = forwardRef<BottomSheetHandle, Props>(
       onHeightChangeRef.current?.(h, s);
     }, []);
 
-    const applySnap = useCallback((next: SheetSnap, persist = true) => {
-      viewportH.current = window.innerHeight;
-      safeBottom.current = readSafeAreaBottom();
-      const h = snapToHeightPx(next, viewportH.current, safeBottom.current);
-      setSnapState(next);
-      setHeightPx(h);
-      heightRef.current = h;
-      snapRef.current = next;
-      if (persist) storeSnap(next);
-      notifyHeight(h, next);
-    }, [notifyHeight]);
+    const applySnap = useCallback(
+      (next: SheetSnap, persist = true) => {
+        viewportH.current = window.innerHeight;
+        safeBottom.current = readSafeAreaBottom();
+        const h = snapToHeightPx(next, viewportH.current, safeBottom.current);
+        setSnapState(next);
+        setHeightPx(h);
+        heightRef.current = h;
+        snapRef.current = next;
+        if (persist) storeSnap(next);
+        notifyHeight(h, next);
+      },
+      [notifyHeight],
+    );
 
     useImperativeHandle(
       ref,
       () => ({
         expandForTimeline: () => applySnap("half"),
-        minimize: () => applySnap("minimized"),
+        minimizeToBar: () => applySnap("bar"),
         expandToHalf: () => applySnap("half"),
         getSnap: () => snapRef.current,
       }),
@@ -103,7 +88,7 @@ export const BottomSheet = forwardRef<BottomSheetHandle, Props>(
       heightRef.current = h;
       snapRef.current = stored;
       notifyHeight(h, stored);
-      // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only session restore
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- mount restore only
     }, []);
 
     useEffect(() => {
@@ -123,8 +108,9 @@ export const BottomSheet = forwardRef<BottomSheetHandle, Props>(
       return () => window.removeEventListener("resize", onResize);
     }, [notifyHeight]);
 
-    const bindDrag = () => ({
+    const dragHandlers = {
       onPointerDown: (e: React.PointerEvent) => {
+        setDragging(true);
         draggedRef.current = false;
         dragRef.current = { startY: e.clientY, startHeight: heightRef.current };
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -134,11 +120,7 @@ export const BottomSheet = forwardRef<BottomSheetHandle, Props>(
         const dy = dragRef.current.startY - e.clientY;
         if (Math.abs(dy) > 6) draggedRef.current = true;
         const maxH = viewportH.current * 0.92;
-        const minH = snapToHeightPx(
-          "minimized",
-          viewportH.current,
-          safeBottom.current,
-        );
+        const minH = snapToHeightPx("bar", viewportH.current, safeBottom.current);
         const next = Math.min(
           maxH,
           Math.max(minH, dragRef.current.startHeight + dy),
@@ -149,6 +131,7 @@ export const BottomSheet = forwardRef<BottomSheetHandle, Props>(
       },
       onPointerUp: () => {
         if (!dragRef.current) return;
+        setDragging(false);
         const next = nearestSnap(
           heightRef.current,
           viewportH.current,
@@ -158,86 +141,76 @@ export const BottomSheet = forwardRef<BottomSheetHandle, Props>(
         dragRef.current = null;
       },
       onPointerCancel: () => {
+        setDragging(false);
         dragRef.current = null;
       },
-    });
-
-    const dragProps = bindDrag();
+    };
 
     const onHandleClick = () => {
       if (draggedRef.current) return;
       applySnap(toggleHandleTap(snapRef.current));
     };
 
-    const expanded = isExpanded(snap);
+    const expanded = isSheetExpanded(snap);
 
     return (
       <div
-        className="fmt-mobile-ui pointer-events-none fixed inset-x-0 bottom-0 z-20"
+        ref={sheetRef}
+        className={clsx(
+          "pointer-events-none fixed inset-x-0 bottom-0 z-[1000] c2-sheet-motion",
+          !dragging && "transition-[height] duration-[220ms] ease-[cubic-bezier(0.32,0.72,0,1)]",
+        )}
         style={{ height: `${heightPx}px` }}
-        data-sheet-snap={snap}
+        data-sheet-snap={sheetSnapDataAttr(snap)}
         data-sheet-height-px={Math.round(heightPx)}
-        data-sheet-peek={minimizedPeek?.trim() || ""}
+        data-sheet-peek={barPeek?.trim() || ""}
+        data-testid="bottom-sheet"
       >
         <div
-          className="pointer-events-auto flex h-full min-h-0 flex-col rounded-t-[1.35rem] border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-panel)]"
+          className="pointer-events-auto flex h-full min-h-0 flex-col rounded-t-[1.35rem] border border-[var(--c2-border)] bg-[var(--c2-panel-strong)] shadow-[0_-12px_40px_color-mix(in_srgb,var(--c2-shade)_50%,transparent)] backdrop-blur-[16px]"
           role="dialog"
           aria-label="Panel"
         >
-          <div className="fmt-sheet-chrome shrink-0">
+          <div className="shrink-0">
             <button
               type="button"
               className="flex w-full cursor-grab touch-none justify-center py-2 active:cursor-grabbing"
+              style={{ touchAction: "none" }}
               aria-label="Drag to resize panel"
               onClick={onHandleClick}
-              {...dragProps}
+              {...dragHandlers}
             >
               <span
-                className="h-1.5 w-12 rounded-full bg-[var(--border)]"
+                className="h-1.5 w-12 rounded-full bg-[var(--c2-border-strong)]"
                 aria-hidden
               />
             </button>
-            <div className="flex items-center gap-2 px-3 pb-2">
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold tracking-tight">
-                  {title}
-                </p>
-                {snap === "minimized" && minimizedPeek?.trim() ? (
-                  <p
-                    className="truncate text-xs font-medium text-[var(--accent)]"
-                    data-sheet-peek-line
-                  >
-                    {minimizedPeek}
-                  </p>
-                ) : null}
-              </div>
-              {mock && (
-                <span className="shrink-0 rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
-                  Mock
-                </span>
-              )}
-              {onFitAll && (
-                <button
-                  type="button"
-                  className="fmt-secondary-btn shrink-0 text-[11px]"
-                  onClick={onFitAll}
-                >
-                  Fit all
-                </button>
-              )}
+            {snap === "bar" && barPeek?.trim() ? (
+              <p
+                className="truncate px-4 pb-2 text-xs font-medium text-[var(--c2-sea-glass)]"
+                data-sheet-peek-line
+              >
+                {barPeek}
+              </p>
+            ) : null}
+            <div className="flex justify-end px-3 pb-2">
               <button
                 type="button"
-                className="fmt-icon-btn shrink-0"
+                className="shrink-0 rounded-lg border border-[var(--c2-border)] px-2 py-1 text-[11px] font-semibold text-[var(--c2-lead)]"
                 aria-expanded={expanded}
                 aria-label={expanded ? "Minimize panel" : "Expand panel"}
-                onClick={() => applySnap(expanded ? "minimized" : "half")}
+                onClick={() => applySnap(expanded ? "bar" : "half")}
               >
                 {expanded ? "▾" : "▴"}
               </button>
             </div>
           </div>
           <div
-            className={`min-h-0 flex-1 overflow-hidden ${expanded ? "" : "hidden"}`}
+            className={clsx(
+              "c2-phase-panel min-h-0 flex-1 overflow-y-auto overscroll-contain",
+              expanded ? "" : "hidden",
+            )}
+            data-phase="active"
             aria-hidden={!expanded}
           >
             {children}

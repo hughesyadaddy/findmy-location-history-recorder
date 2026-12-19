@@ -1,22 +1,50 @@
-import { describe, expect, it } from "vitest";
-import { presetHistoryRange } from "@/components/history/dateRanges";
-import { mockRecorderClient } from "@/lib/api/client";
-import { DEVICE_NAME } from "@/lib/config";
-import { resetMockStore } from "@/lib/mock/store";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  apiFetchJson,
+  AuthExpiredError,
+  registerAuthExpiryListener,
+} from "@/lib/api/client";
 
-describe("mock recorder client", () => {
-  it("fetchLocations returns points for today preset", async () => {
-    resetMockStore();
-    const now = new Date(2026, 11, 15, 14, 0, 0);
-    const range = presetHistoryRange("today", undefined, now);
-    expect(range.apiFrom).not.toBe(range.apiTo);
-    const data = await mockRecorderClient.fetchLocations({
-      user: "friend01",
-      device: DEVICE_NAME,
-      from: range.apiFrom,
-      to: range.apiTo,
-      format: "json",
-    });
-    expect(data.length).toBeGreaterThan(3);
+describe("api client", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("throws AuthExpiredError on 401 JSON attempt", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          new Response('{"error":"unauthorized"}', {
+            status: 401,
+            headers: { "content-type": "application/json" },
+          }),
+        ),
+      ),
+    );
+    const listener = vi.fn();
+    const off = registerAuthExpiryListener(listener);
+    await expect(apiFetchJson("/api/0/list")).rejects.toBeInstanceOf(
+      AuthExpiredError,
+    );
+    expect(listener).toHaveBeenCalled();
+    off();
+  });
+
+  it("throws AuthExpiredError when HTML is returned for API", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          new Response("<!DOCTYPE html><title>Authelia</title>", {
+            status: 200,
+            headers: { "content-type": "text/html" },
+          }),
+        ),
+      ),
+    );
+    await expect(apiFetchJson("/api/0/last")).rejects.toBeInstanceOf(
+      AuthExpiredError,
+    );
   });
 });

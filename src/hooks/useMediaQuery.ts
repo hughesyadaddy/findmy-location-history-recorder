@@ -1,18 +1,38 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
-/** SSR-safe: first render is always `false` so static HTML matches hydration. */
+const MOBILE_MEDIA_QUERY = "(max-width: 767px)";
+
+function getMatchMedia(query: string): MediaQueryList | null {
+  if (typeof window === "undefined") return null;
+  return window.matchMedia(query);
+}
+
+/**
+ * Hydration-safe media query hook (server snapshot is always `false`).
+ */
 export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(false);
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      const mq = getMatchMedia(query);
+      if (!mq) return () => {};
+      mq.addEventListener("change", onStoreChange);
+      return () => mq.removeEventListener("change", onStoreChange);
+    },
+    [query],
+  );
 
-  useEffect(() => {
-    const mql = window.matchMedia(query);
-    const onChange = () => setMatches(mql.matches);
-    onChange();
-    mql.addEventListener("change", onChange);
-    return () => mql.removeEventListener("change", onChange);
+  const getSnapshot = useCallback(() => {
+    const mq = getMatchMedia(query);
+    return mq?.matches ?? false;
   }, [query]);
 
-  return matches;
+  const getServerSnapshot = useCallback(() => false, []);
+
+  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+}
+
+export function useIsMobile(): boolean {
+  return useMediaQuery(MOBILE_MEDIA_QUERY);
 }

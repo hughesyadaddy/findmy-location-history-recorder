@@ -1,389 +1,777 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { HistoryPanel } from "@/components/history/HistoryPanel";
-import { HistoryPanelErrorBoundary } from "@/components/history/HistoryPanelErrorBoundary";
+import { DateRangeControl } from "@/components/history/DateRangeControl";
+import { HistoryTimeline } from "@/components/history/HistoryTimeline";
+import { PlaceFixModal } from "@/components/history/PlaceFixModal";
 import { AppHeader } from "@/components/layout/AppHeader";
-import {
-  BottomSheet,
-  type BottomSheetHandle,
-} from "@/components/layout/BottomSheet";
+import { BottomSheet } from "@/components/layout/BottomSheet";
 import { FloatingPanel } from "@/components/layout/FloatingPanel";
-import {
-  TrackerMap,
-  type TrackerMapHandle,
-  type HistoryTrackPayload,
-} from "@/components/map/TrackerMap";
+import { TrackerMap } from "@/components/map/TrackerMap";
 import { PeopleList } from "@/components/people/PeopleList";
 import { ProfileCard } from "@/components/people/ProfileCard";
+import { AuthExpiredBanner } from "@/components/ui/AuthExpiredBanner";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { useHudInsets } from "@/hooks/useHudInsets";
+import { useIsMobile } from "@/hooks/useMediaQuery";
+import { useTheme } from "@/hooks/useTheme";
 import { useUrlState } from "@/hooks/useUrlState";
-import { resolveRecorderClient } from "@/lib/api/client";
-import type { RecorderLocation } from "@/lib/api/types";
-import { deviceKey, displayName } from "@/lib/api/types";
-import type { SheetSnap } from "@/lib/layout/bottomSheetSnap";
 import {
-  DEVICE_NAME,
-  isMockEnabled,
-  POLL_INTERVAL_MS,
-} from "@/lib/config";
-import {
-  type HistorySelection,
-  selectionKey,
-} from "@/lib/history/timelineSelection";
-import { timelineItemPeekTitle } from "@/lib/history/timelinePeek";
+  AuthExpiredError,
+  getAuthUrls,
+  registerAuthExpiryListener,
+} from "@/lib/api/client";
 import {
   buildStopPlaceKey,
-  type ResolvedStopPlace,
+  categoryLabelFor,
+  deletePlaceOverride,
+  patchCachedStopsWithinRadius,
+  resolveStopPlaces,
+  savePlaceOverride,
 } from "@/lib/api/places";
+import {
+  deviceKey,
+  displayName,
+  fetchLastLocations,
+  fetchLocations,
+  fetchPeopleList,
+  fetchPerson30DayLocations,
+  parseDeviceKey,
+} from "@/lib/api/recorder";
+import { DEVICE_NAME, isMockEnabled, POLL_INTERVAL_MS } from "@/lib/config";
+import type { LiveConnectionStatus } from "@/lib/live/websocket";
+import { mergeLiveLocations } from "@/lib/live/locationMerge";
 import { createLiveUpdates } from "@/lib/live/websocket";
-import { resetMockStore } from "@/lib/mock/store";
-import type { HistoryRangeParam } from "@/lib/urlState";
-import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { resetMockProvider } from "@/lib/mock/provider";
+import { filterPeople } from "@/lib/search/peopleSearch";
+import { analyzeTrack } from "@/lib/track";
+import { resolveDateRange } from "@/lib/time/ranges";
+import type {
+  AuthState,
+  BottomSheetHandle,
+  ConnectionStatus,
+  HistoryTimelineSelection,
+  PersonSummary,
+  RecorderLocation,
+  StopPlaceResult,
+  StopSegment,
+  TrackAnalysis,
+  TrackerMapHandle,
+  UrlState,
+} from "@/types/contracts";
+
+function mapPlacesByStopId(
+  stops: StopSegment[],
+  resolved: Record<string, StopPlaceResult>,
+): Record<string, StopPlaceResult> {
+  const out: Record<string, StopPlaceResult> = {};
+  for (const stop of stops) {
+    const place = resolved[buildStopPlaceKey(stop)];
+    if (place) out[stop.id] = place;
+  }
+  return out;
+}
+
+async function loadPeopleSummaries(): Promise<PersonSummary[]> {
+  const [keys, lastRows] = await Promise.all([
+    fetchPeopleList(),
+    fetchLastLocations(),
+  ]);
+  const lastByKey = new Map<string, RecorderLocation>();
+  for (const loc of lastRows) {
+    if (loc.device !== DEVICE_NAME) continue;
+    lastByKey.set(deviceKey(loc.username, loc.device), loc);
+  }
+  const keySet = new Set<string>(keys);
+  for (const k of lastByKey.keys()) keySet.add(k);
+
+  const summaries: PersonSummary[] = [];
+  for (const key of keySet) {
+    const { user, device } = parseDeviceKey(key);
+    const last = lastByKey.get(key) ?? null;
+    summaries.push({
+      key,
+      username: user,
+      device,
+      displayName: last ? displayName(last) : user,
+      last,
+      face: last?.face ?? null,
+    });
+  }
+  return summaries.sort((a, b) =>
+    a.displayName.localeCompare(b.displayName),
+  );
+}
+
+function mergeLastIntoPeople(
+  prev: PersonSummary[],
+  locs: RecorderLocation[],
+): PersonSummary[] {
+  const map = new Map(prev.map((p) => [p.key, p]));
+  for (const loc of locs) {
+    if (loc.device !== DEVICE_NAME) continue;
+    const key = deviceKey(loc.username, loc.device);
+    const existing = map.get(key);
+    const next: PersonSummary = {
+      key,
+      username: loc.username,
+      device: loc.device,
+      displayName: displayName(loc),
+      last: loc,
+      face: loc.face ?? existing?.face ?? null,
+    };
+    map.set(key, existing ? { ...existing, ...next } : next);
+  }
+  return Array.from(map.values()).sort((a, b) =>
+    a.displayName.localeCompare(b.displayName),
+  );
+}
+
+function PersonHistorySkeleton() {
+  return (
+    <div className="space-y-3 p-3" aria-busy aria-label="Loading history">
+      <div className="c2-card space-y-2">
+        <Skeleton className="h-5 w-2/3" />
+        <Skeleton className="h-4 w-1/2" />
+      </div>
+      <div className="flex gap-2 overflow-hidden px-1">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Skeleton key={i} className="h-8 w-20 shrink-0 rounded-full" />
+        ))}
+      </div>
+      {Array.from({ length: 5 }).map((_, i) => (
+        <Skeleton key={i} className="h-14 w-full" />
+      ))}
+    </div>
+  );
+}
 
 export function TrackerApp() {
+  const isMobile = useIsMobile();
+  const { state: urlState, push, replace } = useUrlState();
+  const { preference: themePreference, resolved: resolvedTheme, cycle: cycleTheme } =
+    useTheme();
+
+  const headerRef = useRef<HTMLElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const sheetOuterRef = useRef<HTMLDivElement>(null);
+
   const [mock, setMock] = useState(false);
-  const isDesktop = useMediaQuery("(min-width: 768px)");
+  const [people, setPeople] = useState<PersonSummary[]>([]);
+  const [rosterReady, setRosterReady] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchActiveIndex, setSearchActiveIndex] = useState(0);
+  const [connectionStatus, setConnectionStatus] =
+    useState<ConnectionStatus>("polling");
 
-  const [people, setPeople] = useState<RecorderLocation[]>([]);
-  const [query, setQuery] = useState("");
-  const [historyOverlay, setHistoryOverlay] = useState<HistoryTrackPayload | null>(
-    null,
-  );
-  const [playTst, setPlayTst] = useState<number | null>(null);
-  const [stopPlaces, setStopPlaces] = useState<Record<string, ResolvedStopPlace>>(
-    {},
-  );
-  const mapHandle = useRef<TrackerMapHandle | null>(null);
-  const bottomSheetRef = useRef<BottomSheetHandle | null>(null);
-  const flownToKeyRef = useRef<string | null>(null);
-  const [mobileSheetHeightPx, setMobileSheetHeightPx] = useState(400);
-  const [mobileSheetSnap, setMobileSheetSnap] = useState<SheetSnap>("half");
-
-  const handleMobileSheetHeightChange = useCallback(
-    (px: number, snap: SheetSnap) => {
-      setMobileSheetHeightPx(px);
-      setMobileSheetSnap(snap);
-    },
+  const [auth, setAuth] = useState<AuthState | null>(null);
+  const [analysis, setAnalysis] = useState<TrackAnalysis | null>(null);
+  const [historyLocations, setHistoryLocations] = useState<RecorderLocation[]>(
     [],
   );
-
-  const personDirectory = useMemo(
-    () =>
-      people.map((p) => ({
-        key: deviceKey(p.username, p.device),
-        name: displayName(p),
-      })),
-    [people],
+  const [historyReady, setHistoryReady] = useState(false);
+  const [historyFetching, setHistoryFetching] = useState(false);
+  const [stopPlaces, setStopPlaces] = useState<Record<string, StopPlaceResult>>(
+    {},
   );
+  const [placesResolving, setPlacesResolving] = useState(false);
 
-  const {
-    state: urlState,
-    applyPatch,
-    openPerson,
-    closePerson,
-    openHistory,
-    closeHistory,
-  } = useUrlState(personDirectory);
+  const [fixStop, setFixStop] = useState<StopSegment | null>(null);
+  const [mobileSheetHeightPx, setMobileSheetHeightPx] = useState(400);
+  const [panelPhase, setPanelPhase] = useState<"entering" | "active">("active");
 
-  const selectedKey = urlState.p;
-  const historyOpen = Boolean(urlState.h && selectedKey);
-  const flyToSelectionOnce = useCallback((key: string, lon: number, lat: number) => {
-    if (flownToKeyRef.current === key) return;
-    flownToKeyRef.current = key;
-    mapHandle.current?.flyTo(lon, lat);
-  }, []);
+  const mapRef = useRef<TrackerMapHandle | null>(null);
+  const sheetRef = useRef<BottomSheetHandle | null>(null);
+  const lastLiveAtRef = useRef(0);
+  const historyPersonRef = useRef<string | null>(null);
+  const thirtyDayLocationsRef = useRef<RecorderLocation[]>([]);
+  const urlStateRef = useRef(urlState);
+  const selectedKeyRef = useRef<string | null>(null);
+  const historyReadyRef = useRef(false);
 
-  const refresh = useCallback(async () => {
-    const data = await resolveRecorderClient().fetchLast();
-    const filtered = data.filter((p) => p.device === DEVICE_NAME);
-    setPeople(filtered);
-    return filtered;
-  }, []);
+  const hudInsets = useHudInsets({
+    header: headerRef,
+    panel: panelRef,
+    sheet: sheetOuterRef,
+    enabled: true,
+  });
 
-  useEffect(() => {
-    const enabled = isMockEnabled();
-    setMock(enabled);
-    if (enabled) resetMockStore();
-    void refresh().then((rows) => {
-      const key = urlState.p;
-      if (key) {
-        const p = rows.find((x) => deviceKey(x.username, x.device) === key);
-        if (p) flyToSelectionOnce(key, p.lon, p.lat);
-      }
-    });
-    // Initial fly only after first people load
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refresh]);
+  const selectedKey = urlState.personId;
+  const historyOpen = Boolean(selectedKey);
+  const authUrls = useMemo(() => getAuthUrls(), []);
 
   useEffect(() => {
-    const enabled = isMockEnabled();
-    const live = createLiveUpdates(enabled, (locs) => {
-      setPeople((prev) => {
-        const map = new Map(
-          prev.map((p) => [deviceKey(p.username, p.device), p]),
-        );
-        for (const loc of locs) {
-          const key = deviceKey(loc.username, loc.device);
-          map.set(key, { ...map.get(key), ...loc });
-        }
-        return Array.from(map.values());
-      });
-    }, refresh, POLL_INTERVAL_MS);
-    live.start();
-    return () => live.stop();
-  }, [refresh]);
+    urlStateRef.current = urlState;
+  }, [urlState]);
 
-  const selected = useMemo(
-    () =>
-      people.find((p) => deviceKey(p.username, p.device) === selectedKey) ??
-      null,
+  useEffect(() => {
+    selectedKeyRef.current = selectedKey;
+  }, [selectedKey]);
+
+  useEffect(() => {
+    historyReadyRef.current =
+      Boolean(selectedKey) && historyReady && Boolean(analysis);
+  }, [analysis, historyReady, selectedKey]);
+
+  const selectedPerson = useMemo(
+    () => people.find((p) => p.key === selectedKey) ?? null,
     [people, selectedKey],
   );
 
-  const historySelection: HistorySelection | null = useMemo(() => {
-    if (!urlState.s || !historyOverlay?.timeline) return null;
-    const item = historyOverlay.timeline.find((i) => i.id === urlState.s);
-    if (!item) return null;
-    if (
-      item.kind === "stop" ||
-      item.kind === "trip" ||
-      item.kind === "signalGap"
-    ) {
-      return { kind: item.kind, id: item.id };
-    }
-    return null;
-  }, [urlState.s, historyOverlay?.timeline]);
-
-  const scrollToSelectionKey = historySelection
-    ? selectionKey(historySelection)
-    : null;
-
-  useEffect(() => {
-    if (!urlState.s || !historyOverlay) return;
-    if (!historySelection) {
-      applyPatch({ s: null }, "replace");
-    }
-  }, [urlState.s, historyOverlay, historySelection, applyPatch]);
-
-  const handleHistoryLoaded = useCallback((overlay: HistoryTrackPayload | null) => {
-    setHistoryOverlay(overlay);
-  }, []);
-
-  const handleHistorySelectionChange = useCallback(
-    (selection: HistorySelection | null) => {
-      applyPatch({ s: selection?.id ?? null }, "replace");
-    },
-    [applyPatch],
+  const filteredPeople = useMemo(
+    () => filterPeople(people, searchQuery),
+    [people, searchQuery],
   );
 
-  const handleHistoryRangeChange = useCallback(
-    (h: HistoryRangeParam) => {
-      applyPatch({ h, s: null }, "replace");
+  const patchUrl = useCallback(
+    (patch: Partial<UrlState>, method: "push" | "replace" = "replace") => {
+      const next: UrlState = {
+        ...urlState,
+        ...patch,
+        mock: urlState.mock || isMockEnabled(),
+      };
+      if (method === "push") push(next);
+      else replace(next);
     },
-    [applyPatch],
+    [push, replace, urlState],
   );
 
   const selectPerson = useCallback(
     (key: string) => {
-      openPerson(key);
-      const p = people.find((x) => deviceKey(x.username, x.device) === key);
-      if (p) flyToSelectionOnce(key, p.lon, p.lat);
+      const next: UrlState = {
+        ...urlState,
+        personId: key,
+        range: urlState.personId === key ? urlState.range : "today",
+        selectedId: null,
+        mock: urlState.mock || isMockEnabled(),
+      };
+      if (next.range !== "custom") {
+        delete next.from;
+        delete next.to;
+      }
+      push(next);
     },
-    [people, openPerson, flyToSelectionOnce],
+    [push, urlState],
+  );
+
+  const clearPerson = useCallback(() => {
+    historyPersonRef.current = null;
+    replace({
+      personId: null,
+      range: "today",
+      selectedId: null,
+      mock: urlState.mock || isMockEnabled(),
+    });
+    setAnalysis(null);
+    setHistoryLocations([]);
+    setStopPlaces({});
+    setHistoryReady(false);
+    setHistoryFetching(false);
+  }, [replace, urlState.mock]);
+
+  const onDateRangeChange = useCallback(
+    (next: UrlState) => {
+      patchUrl(
+        {
+          range: next.range,
+          from: next.from,
+          to: next.to,
+          selectedId: null,
+        },
+        "replace",
+      );
+    },
+    [patchUrl],
+  );
+
+  const onTimelineSelect = useCallback(
+    (id: string | null) => {
+      patchUrl({ selectedId: id }, "replace");
+    },
+    [patchUrl],
+  );
+
+  const onMapTimelineSelect = useCallback(
+    (sel: HistoryTimelineSelection | null) => {
+      patchUrl({ selectedId: sel?.id ?? null }, "replace");
+    },
+    [patchUrl],
   );
 
   useEffect(() => {
-    if (!historyOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && urlState.s) {
-        applyPatch({ s: null }, "replace");
+    if (isMockEnabled()) resetMockProvider();
+    lastLiveAtRef.current = Date.now();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- client mock flag after mount
+    setMock(isMockEnabled());
+  }, []);
+
+  useEffect(() => {
+    return registerAuthExpiryListener((err: AuthExpiredError) => {
+      setAuth({
+        status: "expired",
+        loginUrl: err.loginUrl,
+        logoutUrl: err.logoutUrl,
+        reason: err.reason,
+      });
+    });
+  }, []);
+
+  const refreshPeople = useCallback(async () => {
+    try {
+      const rows = await loadPeopleSummaries();
+      setPeople(rows);
+      setRosterReady(true);
+      return rows;
+    } catch (err) {
+      if (err instanceof AuthExpiredError) {
+        setRosterReady(true);
+        return [];
       }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [historyOpen, urlState.s, applyPatch]);
-
-  const minimizeMobileSheetIfExpanded = useCallback(() => {
-    if (bottomSheetRef.current?.getSnap() === "minimized") return;
-    bottomSheetRef.current?.minimize();
-  }, []);
-
-  const handleMobileMapBackgroundTap = useCallback(() => {
-    minimizeMobileSheetIfExpanded();
-  }, [minimizeMobileSheetIfExpanded]);
-
-  const handleMobileHistoryFeatureTap = useCallback(() => {
-    minimizeMobileSheetIfExpanded();
-  }, [minimizeMobileSheetIfExpanded]);
-
-  const handleMobileMapUserGesture = useCallback(() => {
-    minimizeMobileSheetIfExpanded();
-  }, [minimizeMobileSheetIfExpanded]);
-
-  const handleMobileLiveMarkerTap = useCallback(() => {
-    if (bottomSheetRef.current?.getSnap() === "minimized") {
-      bottomSheetRef.current.expandToHalf();
+      throw err;
     }
   }, []);
 
-  const mobileSheetPeek = useMemo(() => {
-    if (!historySelection || !historyOverlay?.timeline) return null;
-    const item = historyOverlay.timeline.find(
-      (i) => i.id === historySelection.id && i.kind === historySelection.kind,
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- bootstrap roster on mount
+    void refreshPeople();
+  }, [refreshPeople]);
+
+  useEffect(() => {
+    if (auth?.status === "expired") return;
+
+    const applyLiveStatus = (status: LiveConnectionStatus) => {
+      setConnectionStatus(status);
+      if (status === "live") lastLiveAtRef.current = Date.now();
+    };
+
+    const live = createLiveUpdates(
+      (locs) => {
+        lastLiveAtRef.current = Date.now();
+        setConnectionStatus("live");
+        setPeople((prev) => mergeLastIntoPeople(prev, locs));
+
+        const key = selectedKeyRef.current;
+        if (
+          !key ||
+          historyPersonRef.current !== key ||
+          !historyReadyRef.current
+        ) {
+          return;
+        }
+        const rangeWindow = resolveDateRange({
+          preset: urlStateRef.current.range,
+          from: urlStateRef.current.from,
+          to: urlStateRef.current.to,
+        });
+        const nowTst = Math.floor(Date.now() / 1000);
+        if (rangeWindow.toTst < nowTst - 120) return;
+        const { user, device } = parseDeviceKey(key);
+        const patch = locs.filter(
+          (l) => l.username === user && l.device === device,
+        );
+        if (!patch.length) return;
+
+        setHistoryLocations((prev) => {
+          const merged = mergeLiveLocations(prev, patch, user, device);
+          thirtyDayLocationsRef.current = mergeLiveLocations(
+            thirtyDayLocationsRef.current,
+            patch,
+            user,
+            device,
+          );
+          const nextAnalysis = analyzeTrack(
+            merged,
+            thirtyDayLocationsRef.current,
+            {
+              nowTst,
+              rangeIncludesNow: true,
+            },
+          );
+          setAnalysis(nextAnalysis);
+          return merged;
+        });
+      },
+      {
+        mock: isMockEnabled(),
+        pollIntervalMs: POLL_INTERVAL_MS,
+        poll: () => fetchLastLocations(),
+        onStatus: applyLiveStatus,
+      },
     );
-    if (!item) return null;
-    if (item.kind === "stop") {
-      const place = stopPlaces[buildStopPlaceKey(item)];
-      return timelineItemPeekTitle(item, place);
-    }
-    return timelineItemPeekTitle(item);
-  }, [historySelection, historyOverlay?.timeline, stopPlaces]);
+    live.start();
 
-  const mobileSheetTitle = useMemo(() => {
-    if (historyOpen && selected) {
-      return `${displayName(selected)} · History`;
-    }
-    if (selected) return displayName(selected);
-    return "Find My Tracker";
-  }, [historyOpen, selected]);
+    const staleTimer = setInterval(() => {
+      if (Date.now() - lastLiveAtRef.current > POLL_INTERVAL_MS * 2) {
+        setConnectionStatus((s) => (s === "live" ? "stale" : s));
+      }
+    }, 15_000);
 
-  const historyForMap = useMemo(() => {
-    if (!historyOpen || !historyOverlay) return null;
-    return {
-      points: historyOverlay.points,
-      legs: historyOverlay.legs,
-      timeline: historyOverlay.timeline,
-      playTst,
-      selection: historySelection,
+    return () => {
+      live.stop();
+      clearInterval(staleTimer);
     };
-  }, [historyOpen, historyOverlay, playTst, historySelection]);
+  }, [auth?.status]);
+
+  useEffect(() => {
+    if (!selectedKey || auth?.status === "expired") {
+      if (!selectedKey) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- reset when person cleared
+        setAnalysis(null);
+        setHistoryLocations([]);
+        setStopPlaces({});
+        setHistoryReady(false);
+        setHistoryFetching(false);
+        historyPersonRef.current = null;
+      }
+      return;
+    }
+
+    if (historyPersonRef.current !== selectedKey) {
+      historyPersonRef.current = selectedKey;
+      setAnalysis(null);
+      setHistoryLocations([]);
+      setStopPlaces({});
+      setHistoryReady(false);
+    }
+
+    let cancelled = false;
+    setHistoryFetching(true);
+
+    const { user, device } = parseDeviceKey(selectedKey);
+    const rangeWindow = resolveDateRange({
+      preset: urlState.range,
+      from: urlState.from,
+      to: urlState.to,
+    });
+
+    void (async () => {
+      try {
+        const [active, thirtyDay] = await Promise.all([
+          fetchLocations({
+            user,
+            device,
+            from: rangeWindow.recorder.from,
+            to: rangeWindow.recorder.to,
+          }),
+          fetchPerson30DayLocations(user, device),
+        ]);
+        if (cancelled) return;
+
+        const nowTst = Math.floor(Date.now() / 1000);
+        const rangeIncludesNow = rangeWindow.toTst >= nowTst - 120;
+        const nextAnalysis = analyzeTrack(active, thirtyDay, {
+          nowTst,
+          rangeIncludesNow,
+        });
+        setHistoryLocations(active);
+        thirtyDayLocationsRef.current = thirtyDay;
+        setAnalysis(nextAnalysis);
+
+        setPlacesResolving(true);
+        const resolved = await resolveStopPlaces(user, nextAnalysis.stops);
+        if (cancelled) return;
+        setStopPlaces(mapPlacesByStopId(nextAnalysis.stops, resolved));
+      } catch {
+        if (!cancelled && historyPersonRef.current === selectedKey) {
+          setAnalysis(null);
+          setHistoryLocations([]);
+          setStopPlaces({});
+        }
+      } finally {
+        if (!cancelled) {
+          setHistoryReady(true);
+          setHistoryFetching(false);
+          setPlacesResolving(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    auth?.status,
+    selectedKey,
+    urlState.from,
+    urlState.range,
+    urlState.to,
+  ]);
+
+  useEffect(() => {
+    if (!analysis || !urlState.selectedId) return;
+    const gap = analysis.gaps.find((g) => g.id === urlState.selectedId);
+    if (gap) {
+      mapRef.current?.flyToGap(gap);
+      return;
+    }
+    const stop = analysis.stops.find((s) => s.id === urlState.selectedId);
+    if (stop) mapRef.current?.flyToStop(stop.lat, stop.lon);
+  }, [analysis, urlState.selectedId]);
+
+  useEffect(() => {
+    if (!urlState.selectedId || !analysis || !historyReady) return;
+    const valid =
+      analysis.stops.some((s) => s.id === urlState.selectedId) ||
+      analysis.trips.some((t) => t.id === urlState.selectedId) ||
+      analysis.gaps.some((g) => g.id === urlState.selectedId);
+    if (!valid) patchUrl({ selectedId: null }, "replace");
+  }, [analysis, historyReady, patchUrl, urlState.selectedId]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- panel enter animation tick
+    setPanelPhase("entering");
+    const id = requestAnimationFrame(() => setPanelPhase("active"));
+    return () => cancelAnimationFrame(id);
+  }, [historyOpen, selectedKey, urlState.selectedId]);
+
+  const handleQuickRename = useCallback(
+    async (stop: StopSegment, name: string) => {
+      if (!selectedKey || !analysis) return;
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const { user } = parseDeviceKey(selectedKey);
+      const existing = stopPlaces[stop.id];
+      const category = existing?.category ?? "place";
+      const optimistic: StopPlaceResult = {
+        name: trimmed,
+        category,
+        categoryLabel: categoryLabelFor(category),
+        address: existing?.address ?? null,
+        nearby: existing?.nearby ?? [],
+        source: "override",
+        confidence: "high",
+      };
+      const radiusM = 60;
+      const patches = patchCachedStopsWithinRadius(
+        user,
+        stop.lat,
+        stop.lon,
+        optimistic,
+        analysis.stops,
+        radiusM,
+      );
+      setStopPlaces((prev) => ({ ...prev, ...patches }));
+      await savePlaceOverride({
+        user,
+        lat: stop.lat,
+        lon: stop.lon,
+        radiusM,
+        name: trimmed,
+        category,
+      });
+    },
+    [analysis, selectedKey, stopPlaces],
+  );
+
+  const handleSaveOverride = useCallback(
+    async (req: Parameters<typeof savePlaceOverride>[0]) => {
+      if (!selectedKey || !analysis) return;
+      const { user } = parseDeviceKey(selectedKey);
+      await savePlaceOverride(req);
+      const resolved = await resolveStopPlaces(user, analysis.stops);
+      setStopPlaces(mapPlacesByStopId(analysis.stops, resolved));
+    },
+    [analysis, selectedKey],
+  );
+
+  const handleClearOverride = useCallback(
+    async (overrideId: number) => {
+      if (!selectedKey || !analysis) return;
+      const { user } = parseDeviceKey(selectedKey);
+      await deletePlaceOverride(overrideId);
+      const resolved = await resolveStopPlaces(user, analysis.stops);
+      setStopPlaces(mapPlacesByStopId(analysis.stops, resolved));
+    },
+    [analysis, selectedKey],
+  );
+
+  const sheetResizeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onSheetHeightChange = useCallback((px: number) => {
+    if (sheetResizeTimer.current) clearTimeout(sheetResizeTimer.current);
+    sheetResizeTimer.current = setTimeout(() => {
+      setMobileSheetHeightPx(px);
+    }, 120);
+  }, []);
+
+  const minimizeSheetOnMapGesture = useCallback(() => {
+    if (sheetRef.current?.getSnap() !== "bar") {
+      sheetRef.current?.minimizeToBar();
+    }
+  }, []);
+
+  const onMobileLiveMarkerTap = useCallback(() => {
+    if (sheetRef.current?.getSnap() === "bar") {
+      sheetRef.current.expandToHalf();
+    }
+  }, []);
+
+  const mapLocations =
+    historyOpen && analysis
+      ? historyLocations
+      : (people.map((p) => p.last).filter(Boolean) as RecorderLocation[]);
+
+  const ongoingGap = useMemo(
+    () => analysis?.gaps.find((g) => g.ongoing) ?? null,
+    [analysis?.gaps],
+  );
+
+  const sheetPeek = useMemo(() => {
+    if (!urlState.selectedId || !analysis) return null;
+    const stop = analysis.stops.find((s) => s.id === urlState.selectedId);
+    if (!stop) return null;
+    const place = stopPlaces[stop.id];
+    return place?.name?.trim() || stop.placeLabel || "Selected stop";
+  }, [analysis, stopPlaces, urlState.selectedId]);
+
+  const fixInitial =
+    fixStop && stopPlaces[fixStop.id] ? stopPlaces[fixStop.id]! : null;
+
+  const renameStopForProfile = useMemo(() => {
+    if (!analysis || !urlState.selectedId) return null;
+    return analysis.stops.find((s) => s.id === urlState.selectedId) ?? null;
+  }, [analysis, urlState.selectedId]);
+
+  const showPersonSkeleton =
+    Boolean(selectedKey) &&
+    (!rosterReady || (historyOpen && (!analysis || !historyReady)));
 
   const historyPanel =
-    selected &&
-    historyOpen &&
-    urlState.h && (
-      <HistoryPanel
-        people={people}
-        person={selected}
-        historyRange={urlState.h}
-        onHistoryRangeChange={handleHistoryRangeChange}
-        onPersonChange={(key) => {
-          applyPatch({ p: key, s: null }, "replace");
-          const p = people.find((x) => deviceKey(x.username, x.device) === key);
-          if (p) flyToSelectionOnce(key, p.lon, p.lat);
-        }}
-        onCloseHistory={closeHistory}
-        onHistoryLoaded={handleHistoryLoaded}
-        onPlayTstChange={setPlayTst}
-        playTst={playTst}
-        selection={historySelection}
-        onSelectionChange={handleHistorySelectionChange}
-        scrollToSelectionKey={scrollToSelectionKey}
-        panelExpanded={mobileSheetSnap !== "minimized"}
-        onStopPlacesChange={setStopPlaces}
-      />
+    selectedPerson &&
+    analysis && (
+      <div className="c2-phase-panel" data-phase={panelPhase}>
+        <ProfileCard
+          person={selectedPerson}
+          place={
+            urlState.selectedId
+              ? (stopPlaces[urlState.selectedId] ?? null)
+              : null
+          }
+          ongoingGap={ongoingGap}
+          hotspotCount={analysis.hotspots.length}
+          onClose={clearPerson}
+          onRecenter={() => mapRef.current?.fitAll()}
+          renameStop={renameStopForProfile}
+          onRenamePlace={handleQuickRename}
+        />
+        <DateRangeControl value={urlState} onChange={onDateRangeChange} />
+        <HistoryTimeline
+          analysis={analysis}
+          stopPlaces={stopPlaces}
+          selectedId={urlState.selectedId}
+          onSelect={onTimelineSelect}
+          onFixStop={setFixStop}
+          onRenameStop={handleQuickRename}
+          loading={historyFetching}
+          placesLoading={placesResolving}
+        />
+      </div>
     );
 
-  const profileSection = selected && !historyOpen && (
-    <div className="border-b border-[var(--border)] p-3">
-      <ProfileCard
-        person={selected}
-        onShowHistory={() => openHistory("today")}
-        onClose={() => {
-          closePerson();
-          flownToKeyRef.current = null;
-        }}
+  const authBanner =
+    auth?.status === "expired" ? <AuthExpiredBanner auth={auth} /> : null;
+
+  const panelBody = showPersonSkeleton ? (
+    <PersonHistorySkeleton />
+  ) : (
+    historyPanel ?? (
+      <PeopleList
+        people={filteredPeople}
+        selectedKey={selectedKey}
+        onSelect={selectPerson}
+        loading={!rosterReady}
       />
-    </div>
+    )
   );
+
+  const { user: fixUser } = selectedKey
+    ? parseDeviceKey(selectedKey)
+    : { user: "" };
 
   return (
     <div
-      className="relative h-[100dvh] w-full overflow-hidden"
+      className="relative h-[100dvh] w-full overflow-hidden bg-[var(--c2-bg)]"
       data-url-person={selectedKey ?? ""}
+      data-history-ready={
+        historyOpen ? (historyReady && Boolean(analysis) ? "true" : "false") : "true"
+      }
+      data-theme-mode={resolvedTheme}
     >
+      <AppHeader
+        ref={headerRef}
+        mock={mock}
+        onFitAll={() => mapRef.current?.fitAll()}
+        people={people}
+        searchQuery={searchQuery}
+        onSearchQueryChange={setSearchQuery}
+        onSelectPerson={selectPerson}
+        searchActiveIndex={searchActiveIndex}
+        onSearchActiveIndexChange={setSearchActiveIndex}
+        connectionStatus={connectionStatus}
+        logoutUrl={authUrls.logoutUrl}
+        onGoOverview={clearPerson}
+        themePreference={themePreference}
+        onCycleTheme={cycleTheme}
+      />
+
       <div className="absolute inset-0 z-0">
         <TrackerMap
-          locations={people}
+          locations={mapLocations}
           selectedKey={selectedKey}
           onSelect={selectPerson}
-          mapRef={mapHandle}
-          historyMode={historyOpen}
-          history={historyForMap}
-          onHistorySelectionChange={handleHistorySelectionChange}
-          mobileLayout={!isDesktop}
-          mobileSheetHeightPx={isDesktop ? 0 : mobileSheetHeightPx}
+          mapRef={mapRef}
+          resolvedTheme={resolvedTheme}
+          hudInsets={hudInsets}
+          historyMode={Boolean(selectedKey && analysis)}
+          analysis={selectedKey && analysis ? analysis : null}
+          selectedTimelineId={urlState.selectedId}
+          onTimelineSelect={onMapTimelineSelect}
+          mobileLayout={isMobile}
+          mobileSheetHeightPx={isMobile ? mobileSheetHeightPx : 0}
           onMobileMapBackgroundTap={
-            isDesktop ? undefined : handleMobileMapBackgroundTap
+            isMobile ? minimizeSheetOnMapGesture : undefined
           }
           onMobileHistoryFeatureTap={
-            isDesktop ? undefined : handleMobileHistoryFeatureTap
+            isMobile ? minimizeSheetOnMapGesture : undefined
           }
-          onMobileLiveMarkerTap={
-            isDesktop ? undefined : handleMobileLiveMarkerTap
-          }
+          onMobileLiveMarkerTap={isMobile ? onMobileLiveMarkerTap : undefined}
           onMobileMapUserGesture={
-            isDesktop ? undefined : handleMobileMapUserGesture
+            isMobile ? minimizeSheetOnMapGesture : undefined
           }
         />
       </div>
 
-      <div className="pointer-events-none absolute inset-0 z-20 flex flex-col">
-        {isDesktop ? (
-          <div className="flex min-h-0 flex-1 justify-end p-4 pt-3">
-            <FloatingPanel className="h-full max-h-full w-full max-w-[400px] min-h-0">
-              <AppHeader
-                mock={mock}
-                onFitAll={() => mapHandle.current?.fitAll(people)}
-              />
-              <div className="min-h-0 flex-1">
-                {historyPanel ? (
-                  <HistoryPanelErrorBoundary onBack={closeHistory}>
-                    {historyPanel}
-                  </HistoryPanelErrorBoundary>
-                ) : (
-                  <>
-                    {profileSection}
-                    <PeopleList
-                      people={people}
-                      selectedKey={selectedKey}
-                      query={query}
-                      onQueryChange={setQuery}
-                      onSelect={selectPerson}
-                    />
-                  </>
-                )}
-              </div>
+      <div className="pointer-events-none absolute inset-0 z-[1000]">
+        {isMobile ? (
+          <BottomSheet
+            ref={sheetRef}
+            sheetRef={sheetOuterRef}
+            barPeek={sheetPeek}
+            onHeightChange={(px) => onSheetHeightChange(px)}
+          >
+            {authBanner}
+            {panelBody}
+          </BottomSheet>
+        ) : (
+          <div className="flex h-full items-start justify-start p-4 pt-[4.5rem]">
+            <FloatingPanel ref={panelRef} phase={panelPhase}>
+              {authBanner}
+              {panelBody}
             </FloatingPanel>
           </div>
-        ) : (
-          <BottomSheet
-            ref={bottomSheetRef}
-            title={mobileSheetTitle}
-            minimizedPeek={mobileSheetPeek}
-            mock={mock}
-            onFitAll={() => mapHandle.current?.fitAll(people)}
-            onHeightChange={handleMobileSheetHeightChange}
-          >
-            {historyPanel ? (
-              <HistoryPanelErrorBoundary onBack={closeHistory}>
-                {historyPanel}
-              </HistoryPanelErrorBoundary>
-            ) : (
-              <>
-                {profileSection}
-                <PeopleList
-                  people={people}
-                  selectedKey={selectedKey}
-                  query={query}
-                  onQueryChange={setQuery}
-                  onSelect={selectPerson}
-                />
-              </>
-            )}
-          </BottomSheet>
         )}
       </div>
+
+      {fixStop && fixUser ? (
+        <PlaceFixModal
+          open
+          stop={fixStop}
+          initial={fixInitial}
+          user={fixUser}
+          onSave={handleSaveOverride}
+          onClearOverride={handleClearOverride}
+          onClose={() => setFixStop(null)}
+        />
+      ) : null}
     </div>
   );
 }
