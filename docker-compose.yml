@@ -1,4 +1,4 @@
-# Kilroy the Creeper — full stack (Mosquitto + OwnTracks Recorder + static web UI)
+# Kilroy the Creeper - FindMy Location History Recorder — full Docker stack
 #
 # Quick start:
 #   cp .env.example .env    # edit MQTT_PASSWORD (and MQTT_USER if you like)

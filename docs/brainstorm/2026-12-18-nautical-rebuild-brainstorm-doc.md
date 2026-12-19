@@ -6,9 +6,9 @@ vgv_next:
 
 # Nautical ground-up rebuild — brainstorm
 
-**Product:** **Kilroy the Creeper - FindMy Location History** (short: **Kilroy the Creeper**)  
+**Product:** **Kilroy the Creeper - FindMy Location History Recorder** (short: **Kilroy the Creeper**)  
 **Date:** 2026-12-18  
-**Repo:** [github.com/hughesyadaddy/findmy-location-history](https://github.com/hughesyadaddy/findmy-location-history)  
+**Repo:** [github.com/hughesyadaddy/findmy-location-history-recorder](https://github.com/hughesyadaddy/findmy-location-history-recorder)  
 **Deploy target:** Local NAS static export behind **Authelia** (or similar) on a **private LAN / VPN** — e.g. `https://nas.home.example:3010` (never expose raw to the public internet).
 
 ## Goal
