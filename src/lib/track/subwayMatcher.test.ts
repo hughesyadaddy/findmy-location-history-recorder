@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeAll } from "vitest";
 import type { RecorderLocation } from "@/types/contracts";
-import { matchSubwayTrip } from "./subwayMatcher";
+import { dedupeLineBullets, matchSubwayTrip } from "./subwayMatcher";
 import { loadBundledTransitPack, type TransitPackIndex } from "./transitPack";
 
 function loc(
@@ -46,6 +46,13 @@ let pack: TransitPackIndex;
 
 beforeAll(async () => {
   pack = await loadBundledTransitPack();
+});
+
+describe("subway line dedupe", () => {
+  it("collapses F, FX, and repeated F to one bullet", () => {
+    expect(dedupeLineBullets(["F", "FX", "F"])).toEqual(["F"]);
+    expect(dedupeLineBullets(["N", "W", "N"])).toEqual(["N", "W"]);
+  });
 });
 
 describe("matchSubwayTrip", () => {

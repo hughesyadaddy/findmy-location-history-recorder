@@ -6,6 +6,7 @@ import asyncio
 import math
 import os
 import time
+import weakref
 from typing import Any
 
 import httpx
@@ -27,7 +28,18 @@ PAD_M = 250.0
 _semaphore: asyncio.Semaphore | None = None
 _last_request_monotonic = 0.0
 _min_interval_s = float(os.environ.get("OVERPASS_MIN_INTERVAL_S", "1.0"))
-_rate_lock = asyncio.Lock()
+_rate_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _get_rate_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _rate_locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _rate_locks[loop] = lock
+    return lock
 
 
 def _get_semaphore() -> asyncio.Semaphore:
@@ -150,7 +162,7 @@ async def _throttled_post(client: httpx.AsyncClient, query: str) -> httpx.Respon
     global _last_request_monotonic
     sem = _get_semaphore()
     async with sem:
-        async with _rate_lock:
+        async with _get_rate_lock():
             now = time.monotonic()
             wait = _min_interval_s - (now - _last_request_monotonic)
             if wait > 0:

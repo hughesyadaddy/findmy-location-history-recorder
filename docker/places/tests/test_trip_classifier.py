@@ -1,3 +1,4 @@
+import asyncio
 import json
 import math
 import os
@@ -255,6 +256,81 @@ def test_overpass_degrade_no_http_500(client):
     res = r.json()["results"]["deg1"]
     assert res["source"] == "geo-server"
     assert "mode" in res
+
+
+def test_local_subway_not_restored_without_rail():
+    lat = 34.0500
+    lon0 = -118.2500
+    points, distance_m, duration_s = _march_points(
+        lat, lon0, bearing_deg=45.0, steps=5, step_m=300.0, speed_kmh=25.0,
+    )
+    trip = {
+        "distanceM": distance_m,
+        "durationS": duration_s,
+        "inNycPack": False,
+        "localMode": "subway",
+        "localConfidence": "high",
+    }
+    out = build_inference(trip, points, empty_evidence())
+    assert out["mode"] != "subway"
+
+
+def test_batch_zero_budget_skips_overpass(client, monkeypatch):
+    monkeypatch.setenv("TRIPS_CLASSIFY_MAX_BATCH_SECONDS", "0")
+
+    lat = 40.7500
+    lon0 = -73.9900
+    trips_payload = []
+    calls = {"n": 0}
+
+    async def slow_fetch(self, points_arg, *, include_rail):
+        calls["n"] += 1
+        await asyncio.sleep(0.05)
+        return empty_evidence()
+
+    for i in range(3):
+        pts, distance_m, duration_s = _march_points(
+            lat + i * 0.002,
+            lon0 + i * 0.002,
+            bearing_deg=90.0,
+            steps=4,
+            step_m=280.0,
+            speed_kmh=14.0,
+        )
+        trips_payload.append(
+            {
+                "id": f"t{i}",
+                "points": pts,
+                "distanceM": distance_m,
+                "durationS": duration_s,
+                "inNycPack": True,
+            }
+        )
+
+    with mock.patch.object(OverpassClient, "fetch_trip_evidence", slow_fetch):
+        r = client.post("/places-api/v1/trips/classify", json={"trips": trips_payload})
+
+    assert r.status_code == 200
+    assert calls["n"] == 0
+    results = r.json()["results"]
+    assert len(results) == 3
+    for tid in ("t0", "t1", "t2"):
+        assert "mode" in results[tid]
+
+
+def test_overpass_rate_lock_isolated_per_event_loop():
+    from app.overpass import _get_rate_lock
+
+    async def take_lock_a():
+        return _get_rate_lock()
+
+    lock_a = asyncio.run(take_lock_a())
+    loop_b = asyncio.new_event_loop()
+    try:
+        lock_b = loop_b.run_until_complete(take_lock_a())
+    finally:
+        loop_b.close()
+    assert lock_a is not lock_b
 
 
 def test_trip_geo_cache_roundtrip(tmp_path):

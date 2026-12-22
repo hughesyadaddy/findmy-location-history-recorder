@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import os
+import time
 from typing import Any
 
 import httpx
@@ -13,7 +14,7 @@ import httpx
 from app import ai
 from app.db import get_trip_geo_cache, put_trip_geo_cache
 from app.geo import haversine_m
-from app.overpass import OverpassClient
+from app.overpass import OverpassClient, empty_evidence
 
 LABEL_BY_MODE = {
     "walk": "Walking",
@@ -30,6 +31,8 @@ BIKEWAY_SNAP_M = 35.0
 MOTORWAY_SNAP_M = 50.0
 RAIL_SNAP_M = 250.0
 STATION_SNAP_M = 600.0
+def _max_batch_seconds() -> float:
+    return float(os.environ.get("TRIPS_CLASSIFY_MAX_BATCH_SECONDS", "15.0"))
 
 
 def corridor_cache_key(points: list[dict[str, Any]], in_nyc_pack: bool) -> str:
@@ -400,22 +403,27 @@ def build_inference(
         local_mode = trip.get("localMode")
         local_conf = trip.get("localConfidence")
         if local_mode and local_conf in ("high", "medium"):
-            mode = str(local_mode)
-            confidence = str(local_conf)
-            reason = "Local GPS heuristics"
-            signals.append("local_fallback")
-        elif avg_kmh < 7.5:
-            mode = "walk"
-            confidence = "low"
-            reason = "Low average speed"
-        elif avg_kmh <= 28:
-            mode = "bike"
-            confidence = "low"
-            reason = "Moderate speed (limited map data)"
-        else:
-            mode = "car"
-            confidence = "low"
-            reason = "Higher speed (limited map data)"
+            candidate = str(local_mode)
+            if candidate in ("subway", "train") and not stats["has_rail_corridor"]:
+                candidate = ""
+            if candidate:
+                mode = candidate
+                confidence = str(local_conf)
+                reason = "Local GPS heuristics"
+                signals.append("local_fallback")
+        if mode is None:
+            if avg_kmh < 7.5:
+                mode = "walk"
+                confidence = "low"
+                reason = "Low average speed"
+            elif avg_kmh <= 28:
+                mode = "bike"
+                confidence = "low"
+                reason = "Moderate speed (limited map data)"
+            else:
+                mode = "car"
+                confidence = "low"
+                reason = "Higher speed (limited map data)"
 
     result = {
         "mode": mode,
@@ -504,6 +512,55 @@ async def maybe_ai_tiebreak(
     except (httpx.HTTPError, json.JSONDecodeError, KeyError, ValueError):
         pass
     return draft
+
+
+def _kinematic_fallback_inference(
+    trip: dict[str, Any],
+    points: list[dict[str, Any]],
+    *,
+    reason: str,
+) -> dict[str, Any]:
+    draft = build_inference(
+        trip,
+        points,
+        empty_evidence(degraded=True, reason=reason),
+    )
+    draft["cacheHit"] = False
+    return draft
+
+
+async def classify_trips_batch(
+    trips: list[tuple[str, dict[str, Any]]],
+    conn: Any,
+    overpass: OverpassClient,
+    *,
+    max_batch_seconds: float | None = None,
+) -> dict[str, Any]:
+    """Classify many trips with a wall-clock budget for uncached Overpass fetches."""
+    budget = max_batch_seconds if max_batch_seconds is not None else _max_batch_seconds()
+    deadline = time.monotonic() + max(budget, 0.0)
+    results: dict[str, Any] = {}
+    for trip_id, payload in trips:
+        points = sorted(payload.get("points") or [], key=lambda p: float(p.get("tst", 0)))
+        in_nyc = bool(payload.get("inNycPack"))
+        cache_key = corridor_cache_key(points, in_nyc)
+        cached = get_trip_geo_cache(conn, cache_key)
+        if cached is not None:
+            out = dict(cached)
+            out["cacheHit"] = True
+            results[trip_id] = out
+            continue
+
+        if time.monotonic() >= deadline:
+            results[trip_id] = _kinematic_fallback_inference(
+                payload,
+                points,
+                reason="batch_time_budget",
+            )
+            continue
+
+        results[trip_id] = await classify_trip(payload, conn, overpass, use_cache=True)
+    return results
 
 
 async def classify_trip(
