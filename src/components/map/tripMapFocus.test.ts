@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { RecorderLocation, TripSegment } from "@/types/contracts";
-import { boundsForTripFocus, coordinatesForTripFocus } from "./tripMapFocus";
+import {
+  boundsForTripFocus,
+  coordinatesForTripFocus,
+  maxZoomForTripDistance,
+  smoothedCoordinatesForTripFocus,
+} from "./tripMapFocus";
 
 const trip: TripSegment = {
   kind: "trip",
@@ -69,5 +74,39 @@ describe("boundsForTripFocus", () => {
     const [[west, south], [east, north]] = bounds!;
     expect(east - west).toBeGreaterThan(0);
     expect(north - south).toBeGreaterThan(0);
+  });
+
+  it("includes curved arc latitude in bounds for two-point trips", () => {
+    const locations = [
+      loc(120, -122.4, 37.71),
+      loc(180, -122.2, 37.71),
+    ];
+    const rawBounds = boundsForTripFocus(
+      { ...trip, distanceM: 50 },
+      locations,
+      [],
+      [],
+    );
+    const chordOnlySouth = 37.71;
+    const smoothed = smoothedCoordinatesForTripFocus(
+      trip,
+      locations,
+      [],
+      [],
+    );
+    expect(smoothed.length).toBeGreaterThan(2);
+    const maxLat = Math.max(...smoothed.map((c) => c[1]));
+    expect(maxLat).not.toBe(chordOnlySouth);
+    const [[, south], [, north]] = rawBounds!;
+    expect(north).toBeGreaterThan(chordOnlySouth);
+    expect(north - south).toBeGreaterThan(0.0005);
+  });
+});
+
+describe("maxZoomForTripDistance", () => {
+  it("zooms tighter for short walks", () => {
+    expect(maxZoomForTripDistance(100)).toBe(16.5);
+    expect(maxZoomForTripDistance(800)).toBe(15.5);
+    expect(maxZoomForTripDistance(5000)).toBe(14.5);
   });
 });

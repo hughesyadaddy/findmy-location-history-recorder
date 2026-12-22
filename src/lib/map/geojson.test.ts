@@ -222,6 +222,67 @@ describe("buildTripsGeoJson", () => {
     expect(old?.properties?.lineOpacity).toBeLessThanOrEqual(0.38);
   });
 
+  it("dims unselected trips when a selection is active", () => {
+    const multi: TripSegment[] = [
+      {
+        kind: "trip",
+        id: "old",
+        startTst: 100,
+        endTst: 200,
+        distanceM: 100,
+        pointTsts: [100, 200],
+      },
+      {
+        kind: "trip",
+        id: "new",
+        startTst: 5000,
+        endTst: 5200,
+        distanceM: 200,
+        pointTsts: [5000, 5200],
+      },
+    ];
+    const locs: RecorderLocation[] = [
+      {
+        tst: 100,
+        lon: -122.33,
+        lat: 47.6,
+        username: "u",
+        device: "d",
+        topic: "t",
+      },
+      {
+        tst: 200,
+        lon: -122.329,
+        lat: 47.601,
+        username: "u",
+        device: "d",
+        topic: "t",
+      },
+      {
+        tst: 5000,
+        lon: -122.33,
+        lat: 47.61,
+        username: "u",
+        device: "d",
+        topic: "t",
+      },
+      {
+        tst: 5200,
+        lon: -122.328,
+        lat: 47.612,
+        username: "u",
+        device: "d",
+        topic: "t",
+      },
+    ];
+    const fc = buildTripsGeoJson(multi, locs, "new", [], []);
+    const old = fc.features.find((f) => f.properties?.id === "old");
+    const selected = fc.features.find((f) => f.properties?.id === "new");
+    expect(old?.properties?.lineOpacity).toBe(0.12);
+    expect(old?.properties?.lineWidth).toBe(1.8);
+    expect(selected?.properties?.lineWidth).toBe(5);
+  });
+
   it("has no intermediate route marker features", () => {
     const fc = buildTripsGeoJson(trips, locations, null);
     expect(tripGeoJsonHasOnlyLineFeatures(fc)).toBe(true);
