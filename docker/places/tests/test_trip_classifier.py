@@ -443,6 +443,186 @@ async def test_overpass_mirror_failover_on_503(monkeypatch):
     assert len(calls) == 2
 
 
+def _httpx_req(url: str) -> httpx.Request:
+    return httpx.Request("POST", url)
+
+
+@pytest.mark.asyncio
+async def test_overpass_mirror_failover_on_200_html(monkeypatch):
+    from app import overpass as op
+
+    monkeypatch.setattr(
+        op,
+        "overpass_url_list",
+        lambda: [
+            "https://mirror-html.example/api/interpreter",
+            "https://mirror-ok.example/api/interpreter",
+        ],
+    )
+    op.reset_working_mirror_index_for_tests()
+    calls: list[str] = []
+
+    async def fake_post(url: str, **kwargs):
+        calls.append(url)
+        if "mirror-html" in url:
+            return httpx.Response(
+                200,
+                text="<html>error</html>",
+                headers={"content-type": "text/html"},
+                request=_httpx_req(url),
+            )
+        return httpx.Response(
+            200,
+            json={"elements": []},
+            request=_httpx_req(url),
+        )
+
+    client = httpx.AsyncClient(timeout=5.0)
+    client.post = fake_post  # type: ignore[method-assign, assignment]
+    op._last_request_monotonic = 0.0
+    monkeypatch.setattr(op, "_min_interval_s", 0.0)
+
+    points = [{"lat": 40.75, "lon": -73.99, "tst": 1.0, "acc": 10.0}]
+    over = op.OverpassClient(client=client)
+    evidence = await over.fetch_trip_evidence(points, include_rail=False)
+    assert not evidence.get("degraded")
+    assert len(calls) == 2
+    assert op._working_mirror_index == 1
+
+
+@pytest.mark.asyncio
+async def test_overpass_mirror_failover_on_400(monkeypatch):
+    from app import overpass as op
+
+    monkeypatch.setattr(
+        op,
+        "overpass_url_list",
+        lambda: [
+            "https://mirror-400.example/api/interpreter",
+            "https://mirror-ok.example/api/interpreter",
+        ],
+    )
+    op.reset_working_mirror_index_for_tests()
+    calls: list[str] = []
+
+    async def fake_post(url: str, **kwargs):
+        calls.append(url)
+        if "mirror-400" in url:
+            return httpx.Response(400, text="Bad Request", request=_httpx_req(url))
+        return httpx.Response(
+            200,
+            json={"elements": []},
+            request=_httpx_req(url),
+        )
+
+    client = httpx.AsyncClient(timeout=5.0)
+    client.post = fake_post  # type: ignore[method-assign, assignment]
+    op._last_request_monotonic = 0.0
+    monkeypatch.setattr(op, "_min_interval_s", 0.0)
+
+    points = [{"lat": 40.75, "lon": -73.99, "tst": 1.0, "acc": 10.0}]
+    over = op.OverpassClient(client=client)
+    evidence = await over.fetch_trip_evidence(points, include_rail=False)
+    assert not evidence.get("degraded")
+    assert len(calls) == 2
+    assert op._working_mirror_index == 1
+
+
+@pytest.mark.asyncio
+async def test_overpass_all_mirrors_html_degrades_gracefully(monkeypatch):
+    from app import overpass as op
+
+    monkeypatch.setattr(
+        op,
+        "overpass_url_list",
+        lambda: [
+            "https://mirror-html-a.example/api/interpreter",
+            "https://mirror-html-b.example/api/interpreter",
+        ],
+    )
+    op.reset_working_mirror_index_for_tests()
+
+    async def fake_post(url: str, **kwargs):
+        return httpx.Response(
+            200,
+            text="<html>error</html>",
+            headers={"content-type": "text/html"},
+            request=_httpx_req(url),
+        )
+
+    client = httpx.AsyncClient(timeout=5.0)
+    client.post = fake_post  # type: ignore[method-assign, assignment]
+    op._last_request_monotonic = 0.0
+    monkeypatch.setattr(op, "_min_interval_s", 0.0)
+
+    points = [{"lat": 40.75, "lon": -73.99, "tst": 1.0, "acc": 10.0}]
+    over = op.OverpassClient(client=client)
+    evidence = await over.fetch_trip_evidence(points, include_rail=False)
+    assert evidence.get("degraded") is True
+    assert evidence.get("degrade_reason") == "invalid_overpass_json"
+
+
+def test_overpass_html_failover_classify_geo_server(client, monkeypatch):
+    from app import overpass as op
+
+    monkeypatch.setattr(
+        op,
+        "overpass_url_list",
+        lambda: [
+            "https://mirror-html.example/api/interpreter",
+            "https://mirror-ok.example/api/interpreter",
+        ],
+    )
+    op.reset_working_mirror_index_for_tests()
+    op._last_request_monotonic = 0.0
+    monkeypatch.setattr(op, "_min_interval_s", 0.0)
+
+    async def fake_post(url: str, **kwargs):
+        if "mirror-html" in url:
+            return httpx.Response(
+                200,
+                text="<html>error</html>",
+                headers={"content-type": "text/html"},
+                request=httpx.Request("POST", url),
+            )
+        return httpx.Response(
+            200,
+            json={"elements": []},
+            request=httpx.Request("POST", url),
+        )
+
+    async def patched_aenter(self):
+        if self._own_client:
+            self._client = httpx.AsyncClient(timeout=5.0)
+            self._client.post = fake_post  # type: ignore[method-assign, assignment]
+        return self
+
+    monkeypatch.setattr(op.OverpassClient, "__aenter__", patched_aenter)
+
+    lat = 40.7500
+    lon0 = -73.9900
+    points, distance_m, duration_s = _march_points(
+        lat, lon0, bearing_deg=90.0, steps=4, step_m=300.0, speed_kmh=12.0,
+    )
+    r = client.post(
+        "/places-api/v1/trips/classify",
+        json={
+            "trips": [
+                {
+                    "id": "html-failover",
+                    "points": points,
+                    "distanceM": distance_m,
+                    "durationS": duration_s,
+                    "inNycPack": True,
+                }
+            ]
+        },
+    )
+    assert r.status_code == 200
+    assert r.json()["results"]["html-failover"]["source"] == "geo-server"
+    assert op._working_mirror_index == 1
+
+
 def test_trip_geo_cache_roundtrip(tmp_path):
     conn = connect()
     init_db(conn)

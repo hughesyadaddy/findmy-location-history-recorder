@@ -15,8 +15,8 @@ from app.geo import haversine_m
 
 DEFAULT_OVERPASS_URLS = (
     "https://overpass-api.de/api/interpreter",
-    "https://overpass.kumi.systems/api/interpreter",
     "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
 )
 
 OVERPASS_REQUEST_TIMEOUT = httpx.Timeout(12.0, connect=4.0)
@@ -180,8 +180,24 @@ def build_overpass_query(
     )
 
 
+def _parse_valid_overpass_json(res: httpx.Response) -> dict[str, Any] | None:
+    """Return Overpass payload when status is 200 and body is JSON with an elements list."""
+    if res.status_code != 200:
+        return None
+    try:
+        payload = res.json()
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    elements = payload.get("elements")
+    if not isinstance(elements, list):
+        return None
+    return payload
+
+
 def _should_failover_response(res: httpx.Response) -> bool:
-    return res.status_code == 429 or res.status_code >= 500
+    return _parse_valid_overpass_json(res) is None
 
 
 def _should_failover_exception(exc: BaseException) -> bool:
@@ -279,15 +295,17 @@ class OverpassClient:
             return empty_evidence(degraded=True, reason="no_http_client")
         try:
             res = await _throttled_post(self._client, query)
-            if res.status_code == 429:
-                return empty_evidence(degraded=True, reason="rate_limit")
-            if res.status_code >= 500:
-                return empty_evidence(degraded=True, reason=f"http_{res.status_code}")
-            res.raise_for_status()
-            parsed = parse_overpass_elements(res.json())
+            payload = _parse_valid_overpass_json(res)
+            if payload is None:
+                if res.status_code == 429:
+                    return empty_evidence(degraded=True, reason="rate_limit")
+                if res.status_code != 200:
+                    return empty_evidence(degraded=True, reason=f"http_{res.status_code}")
+                return empty_evidence(degraded=True, reason="invalid_overpass_json")
+            parsed = parse_overpass_elements(payload)
             parsed["skip_roads"] = not include_roads
             return parsed
-        except (httpx.TimeoutException, httpx.NetworkError, httpx.HTTPError) as exc:
+        except (httpx.TimeoutException, httpx.NetworkError, httpx.HTTPError, ValueError) as exc:
             return empty_evidence(degraded=True, reason=type(exc).__name__)
 
 
