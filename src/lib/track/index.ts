@@ -53,6 +53,7 @@ export {
 export {
   buildTransitPackIndex,
   isInsideTransitPack,
+  fetchNycTransitPack,
   loadBundledTransitPack,
   nearestCitibikeDocks,
   nearestCommuterStations,

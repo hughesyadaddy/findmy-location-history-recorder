@@ -27,6 +27,7 @@ type TimelineRow =
 export type HistoryTimelineExtras = HistoryTimelineProps & {
   onFixStop?: (stop: StopSegment) => void;
   onRenameStop?: (stop: StopSegment, name: string) => void | Promise<void>;
+  onTripFocus?: (tripId: string) => void;
 };
 
 function formatSince(tst: number): string {
@@ -43,6 +44,7 @@ export function HistoryTimeline({
   onSelect,
   onFixStop,
   onRenameStop,
+  onTripFocus,
   loading = false,
   placesLoading = false,
 }: HistoryTimelineExtras) {
@@ -109,6 +111,7 @@ export function HistoryTimeline({
               stopPlaces={stopPlaces}
               selected={selected}
               onSelect={onSelect}
+              onTripFocus={onTripFocus}
               articleRef={(el) => {
                 if (el) rowRefs.current.set(trip.id, el);
                 else rowRefs.current.delete(trip.id);

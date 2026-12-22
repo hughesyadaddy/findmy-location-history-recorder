@@ -99,13 +99,14 @@ describe("TravelBubble", () => {
     expect(screen.queryByText(/5790/)).toBeNull();
     expect(screen.getByText(/Home/)).toBeTruthy();
     expect(screen.getByText(/Residences at 35 Hudson/)).toBeTruthy();
-    expect(screen.getByText(/mph avg/)).toBeTruthy();
+    expect(screen.getByText(/Underground corridor/)).toBeTruthy();
     const article = document.querySelector('[data-timeline-key="trip:trip-1000"]');
     expect(article?.getAttribute("data-travel-mode")).toBe("subway");
   });
 
-  it("calls onSelect with trip id and toggles to null when selected", () => {
+  it("selects on first click and refocuses without deselecting when already selected", () => {
     const onSelect = vi.fn();
+    const onTripFocus = vi.fn();
     const trip = baseTrip({
       transport: {
         mode: "car",
@@ -125,6 +126,7 @@ describe("TravelBubble", () => {
           stopPlaces={stopPlaces}
           selected={false}
           onSelect={onSelect}
+          onTripFocus={onTripFocus}
         />
       </ol>,
     );
@@ -132,8 +134,10 @@ describe("TravelBubble", () => {
     const article = document.querySelector('[data-timeline-key="trip:trip-1000"]')!;
     fireEvent.click(within(article as HTMLElement).getByRole("button"));
     expect(onSelect).toHaveBeenCalledWith("trip-1000");
+    expect(onTripFocus).toHaveBeenCalledWith("trip-1000");
 
     onSelect.mockClear();
+    onTripFocus.mockClear();
     rerender(
       <ol>
         <TravelBubble
@@ -142,12 +146,111 @@ describe("TravelBubble", () => {
           stopPlaces={stopPlaces}
           selected
           onSelect={onSelect}
+          onTripFocus={onTripFocus}
         />
       </ol>,
     );
     const selectedArticle = document.querySelector('[data-timeline-key="trip:trip-1000"]')!;
     fireEvent.click(within(selectedArticle as HTMLElement).getByRole("button"));
-    expect(onSelect).toHaveBeenCalledWith(null);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onTripFocus).toHaveBeenCalledWith("trip-1000");
+  });
+
+  it("shows MTA line bullets, transfer station, Citi Bike badge, and evidence cue", () => {
+    const trip = baseTrip({
+      transport: {
+        mode: "subway",
+        label: "Subway",
+        confidence: "high",
+        avgSpeedKmh: 29,
+        maxSpeedKmh: 45,
+        reason: "Matched NYC subway",
+        subtype: "citibike",
+        transit: {
+          system: "nyc-subway",
+          legs: [
+            {
+              lines: ["7"],
+              fromStation: "Vernon Blvd-Jackson Av",
+              toStation: "Court Sq",
+              colorHex: "#B933AD",
+              textColorHex: "#FFFFFF",
+            },
+            {
+              lines: ["E"],
+              fromStation: "Court Sq",
+              toStation: "Jamaica Center",
+              colorHex: "#0039A6",
+              textColorHex: "#FFFFFF",
+            },
+          ],
+          transfers: ["Court Sq"],
+          signals: ["Citi Bike docks · 11 mph"],
+        },
+      },
+    });
+
+    render(
+      <ol>
+        <TravelBubble
+          trip={trip}
+          stops={[]}
+          stopPlaces={{}}
+          selected={false}
+          onSelect={() => {}}
+        />
+      </ol>,
+    );
+
+    expect(screen.getByTestId("subway-line-pill-row")).toBeTruthy();
+    expect(screen.getByText("7")).toBeTruthy();
+    expect(screen.getByText("E")).toBeTruthy();
+    expect(screen.getByText(/at Court Sq/)).toBeTruthy();
+    expect(screen.getByTestId("citibike-badge")).toBeTruthy();
+    expect(screen.getByText(/Citi Bike docks/)).toBeTruthy();
+  });
+
+  it("groups shared-trunk N and W on one leg", () => {
+    const trip = baseTrip({
+      id: "trip-nw",
+      transport: {
+        mode: "subway",
+        label: "Subway",
+        confidence: "high",
+        avgSpeedKmh: 25,
+        maxSpeedKmh: 40,
+        reason: "NYC subway",
+        transit: {
+          system: "nyc-subway",
+          legs: [
+            {
+              lines: ["N", "W"],
+              fromStation: "Astoria-Ditmars",
+              toStation: "Union St",
+              colorHex: "#FCCC0A",
+              textColorHex: "#000000",
+            },
+          ],
+          transfers: [],
+          signals: [],
+        },
+      },
+    });
+
+    render(
+      <ol>
+        <TravelBubble
+          trip={trip}
+          stops={[]}
+          stopPlaces={{}}
+          selected={false}
+          onSelect={() => {}}
+        />
+      </ol>,
+    );
+
+    expect(screen.getByText("N")).toBeTruthy();
+    expect(screen.getByText("W")).toBeTruthy();
   });
 
   it("uses a unique accent color for every transport mode", () => {

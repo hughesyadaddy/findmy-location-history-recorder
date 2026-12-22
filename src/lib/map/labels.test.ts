@@ -48,6 +48,31 @@ describe("tripModeLineColor", () => {
     expect(tripModeLineColor({ mode: "car" } as never, "#ccc")).toBe("#3B82F6");
     expect(tripModeLineColor(undefined, "#38BDF8")).toBe("#38BDF8");
   });
+
+  it("uses MTA line color for selected subway trips", () => {
+    expect(
+      tripModeLineColor(
+        {
+          mode: "subway",
+          transit: {
+            system: "nyc-subway",
+            legs: [
+              {
+                lines: ["7"],
+                fromStation: "A",
+                toStation: "B",
+                colorHex: "#B933AD",
+                textColorHex: "#FFFFFF",
+              },
+            ],
+            transfers: [],
+            signals: [],
+          },
+        } as never,
+        "#ccc",
+      ),
+    ).toBe("#B933AD");
+  });
 });
 
 describe("dwellHeatWeight", () => {
