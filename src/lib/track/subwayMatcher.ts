@@ -33,6 +33,42 @@ function normalizeLineId(routeId: string): string {
   return routeId.replace(/X$/, "");
 }
 
+/** One MTA bullet per trunk line, preserving first-seen order. */
+export function dedupeLineBullets(lineIds: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of lineIds) {
+    const bullet = normalizeLineId(id);
+    if (seen.has(bullet)) continue;
+    seen.add(bullet);
+    out.push(bullet);
+  }
+  return out;
+}
+
+function legBulletKey(leg: SubwayLeg): string {
+  return dedupeLineBullets(leg.lines).slice().sort().join("/");
+}
+
+function mergeConsecutiveEquivalentLegs(legs: SubwayLeg[]): SubwayLeg[] {
+  const merged: SubwayLeg[] = [];
+  for (const leg of legs) {
+    const lines = dedupeLineBullets(leg.lines);
+    const normalized: SubwayLeg = { ...leg, lines };
+    const prev = merged.at(-1);
+    if (prev && legBulletKey(prev) === legBulletKey(normalized)) {
+      merged[merged.length - 1] = {
+        ...prev,
+        lines: dedupeLineBullets([...prev.lines, ...normalized.lines]),
+        toStation: normalized.toStation,
+      };
+    } else {
+      merged.push(normalized);
+    }
+  }
+  return merged;
+}
+
 function linesShareTrunk(a: string, b: string): boolean {
   return normalizeLineId(a) === normalizeLineId(b);
 }
@@ -92,7 +128,7 @@ function buildLeg(
   const primary = lineIds[0];
   const route = pack.subwayRoutesById.get(primary);
   if (!route) return null;
-  const displayLines = [...new Set(lineIds.map(normalizeLineId))];
+  const displayLines = dedupeLineBullets(lineIds);
   return {
     lines: displayLines,
     fromStation: stationLabel(pack, fromId),
@@ -380,9 +416,10 @@ export function matchSubwayTrip(
   candidates.sort((a, b) => a.score - b.score);
   const best = candidates[0]!;
 
+  const legs = mergeConsecutiveEquivalentLegs(best.legs);
   const transit: TransitDetails = {
     system: "nyc-subway",
-    legs: best.legs,
+    legs,
     transfers: best.transfers,
     signals: best.signals,
   };

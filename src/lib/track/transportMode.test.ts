@@ -72,7 +72,7 @@ describe("formatTripSpeedMph", () => {
 });
 
 describe("inferTransportMode — NYC subway vs driving", () => {
-  it("classifies sparse gaps and poor accuracy as Subway", () => {
+  it("never kinematically labels sparse gaps as subway (downgrades to car/transit)", () => {
     const start = BASE_TST;
     const end = start + 35 * 60;
     const midLat = NYC_LAT + (KM_5_8_M * 0.5 * DEG_PER_M_LAT);
@@ -84,10 +84,9 @@ describe("inferTransportMode — NYC subway vs driving", () => {
     ];
     const seg = trip(start, end, KM_5_8_M, points.map((p) => p.tst));
     const inference = inferTransportMode(seg, points);
-    expect(inference.mode).toBe("subway");
-    expect(inference.label).toBe("Subway");
-    expect(inference.confidence).not.toBe("low");
-    expect(inference.reason.toLowerCase()).toMatch(/gap|degraded|underground/);
+    expect(inference.mode).not.toBe("subway");
+    expect(["car", "transit"]).toContain(inference.mode);
+    expect(inference.reason.toLowerCase()).toMatch(/gap|transit|road/);
   });
 
   it("classifies steady high-accuracy surface fixes as Driving", () => {
@@ -313,7 +312,26 @@ describe("analyzeTrack transport enrichment", () => {
   });
 });
 
-describe("inferTransportMode — NYC geo-local guard", () => {
+describe("inferTransportMode — kinematic subway hard gate", () => {
+  it("never returns subway even without suppressSubwayHeuristic", () => {
+    const start = BASE_TST;
+    const end = start + 35 * 60;
+    const points = [
+      loc(start, 34.05, -118.25, { acc: 70 }),
+      loc(start + 18 * 60, 34.06, -118.23, { acc: 90 }),
+      loc(end, 34.07, -118.21, { acc: 85 }),
+    ];
+    const seg = trip(start, end, 5200, points.map((p) => p.tst));
+    for (const suppress of [undefined, false, true]) {
+      const inference = inferTransportMode(
+        seg,
+        points,
+        suppress === undefined ? undefined : { suppressSubwayHeuristic: suppress },
+      );
+      expect(inference.mode).not.toBe("subway");
+    }
+  });
+
   it("suppresses kinematic subway when inside NYC pack coverage", () => {
     const t0 = BASE_TST;
     const points: RecorderLocation[] = [

@@ -323,16 +323,26 @@ export function inferTransportMode(
   }
 
   if (subwaySignature(metrics, options?.suppressSubwayHeuristic)) {
+    // Kinematics must never emit subway — only verified track matchers may.
     const gapMin = Math.round(metrics.maxGapS / 60);
-    const accBit =
-      metrics.degradedAccRatio >= 0.45 ? "Degraded GPS" : "Underground signal gap";
+    const gapBit = gapMin >= 4 ? ` · ${gapMin} min gap` : "";
+    const roadishUrban =
+      effectiveAvg >= 15 ||
+      maxSpeedKmh >= 22 ||
+      (surfaceGpsSteady(metrics) && effectiveAvg > 12 && distanceM >= 2500);
+    if (roadishUrban) {
+      return result(
+        "car",
+        "medium",
+        metrics,
+        `Urban road speeds${gapBit} · ${mphSnippet(avgSpeedKmh)} avg`,
+      );
+    }
     return result(
-      "subway",
-      metrics.hasTunnelBlackout || metrics.degradedAccRatio >= 0.45
-        ? "high"
-        : "medium",
+      "transit",
+      "low",
       metrics,
-      `${accBit}${gapMin >= 4 ? ` · ${gapMin} min gap` : ""} · ${mphSnippet(avgSpeedKmh)} avg`,
+      `Stop-start transit pattern${gapBit} · ${mphSnippet(avgSpeedKmh)} avg`,
     );
   }
 

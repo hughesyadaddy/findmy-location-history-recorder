@@ -32,13 +32,31 @@ export function SubwayLineBullet({
   );
 }
 
+function normalizeBulletId(lineId: string): string {
+  return lineId.replace(/X$/, "");
+}
+
+/** Never show duplicate pills for the same trunk line within one leg. */
+export function uniqueLinesForPillDisplay(lines: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const line of lines) {
+    const key = normalizeBulletId(line);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(line);
+  }
+  return out;
+}
+
 function LegBullets({ leg }: { leg: SubwayLeg }) {
+  const lines = uniqueLinesForPillDisplay(leg.lines);
   return (
     <span className="inline-flex items-center gap-0.5">
-      {leg.lines.map((line) => (
+      {lines.map((line) => (
         <SubwayLineBullet
-          key={line}
-          lineId={line}
+          key={normalizeBulletId(line)}
+          lineId={normalizeBulletId(line)}
           colorHex={leg.colorHex}
           textColorHex={leg.textColorHex}
         />

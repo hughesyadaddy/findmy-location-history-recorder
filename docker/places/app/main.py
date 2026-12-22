@@ -9,7 +9,7 @@ from app import ai
 from app.ai import ai_enabled, classify_place
 from app.db import connect, init_db, row_to_override
 from app.overpass import OverpassClient
-from app.trip_classifier import classify_trip
+from app.trip_classifier import classify_trips_batch
 from app.resolver import (
     resolve_openapi_single,
     resolve_point,
@@ -208,13 +208,13 @@ async def classify_trips(body: TripsClassifyIn) -> dict[str, Any]:
     conn = connect()
     results: dict[str, Any] = {}
     try:
+        batch: list[tuple[str, dict[str, Any]]] = []
+        for trip in body.trips:
+            payload = trip.model_dump()
+            trip_id = payload.pop("id")
+            batch.append((trip_id, payload))
         async with OverpassClient() as overpass:
-            for trip in body.trips:
-                payload = trip.model_dump()
-                trip_id = payload.pop("id")
-                results[trip_id] = await classify_trip(
-                    payload, conn, overpass, use_cache=True,
-                )
+            results = await classify_trips_batch(batch, conn, overpass)
     finally:
         conn.close()
 
