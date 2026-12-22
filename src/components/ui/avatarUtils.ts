@@ -14,10 +14,17 @@ export function faceDataUrl(face?: string | null): string | null {
 }
 
 export function initialsFromName(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return "?";
-  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
-  return `${parts[0]![0] ?? ""}${parts[parts.length - 1]![0] ?? ""}`.toUpperCase();
+  const trimmed = name.trim();
+  if (!trimmed) return "?";
+  const tokens = trimmed.split(/[\s_-]+/).filter(Boolean);
+  if (tokens.length >= 2) {
+    const first = tokens[0]![0] ?? "";
+    const last = tokens[tokens.length - 1]![0] ?? "";
+    const initials = `${first}${last}`.toUpperCase();
+    return initials || "?";
+  }
+  const single = tokens[0] ?? trimmed;
+  return (single.slice(0, 2) || "?").toUpperCase();
 }
 
 /** Live if last fix within 15 minutes. */

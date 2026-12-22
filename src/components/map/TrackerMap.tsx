@@ -22,7 +22,9 @@ import {
   computeAnalysisBounds,
   gapBounds,
 } from "@/lib/map/geojson";
-import { faceDataUrl } from "@/components/ui/avatarUtils";
+import { faceDataUrl, initialsFromName } from "@/components/ui/avatarUtils";
+import { suppressOverviewPersonMarkers } from "@/components/map/overviewMarkers";
+import { boundsForTripFocus } from "@/components/map/tripMapFocus";
 import { mapFitPadding } from "@/lib/map/fitPadding";
 import {
   clearHistoryGeoJson,
@@ -43,14 +45,6 @@ function personKey(loc: RecorderLocation): string {
 
 function displayName(loc: RecorderLocation): string {
   return loc.name?.trim() || `${loc.username}/${loc.device}`;
-}
-
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return `${parts[0]![0] ?? ""}${parts[1]![0] ?? ""}`.toUpperCase();
-  }
-  return (name.slice(0, 2) || "?").toUpperCase();
 }
 
 function isLocationFresh(tst: number): boolean {
@@ -532,7 +526,7 @@ export function TrackerMap({
         wrap.appendChild(img);
       } else {
         const span = document.createElement("span");
-        span.textContent = initials(historyDisplayName ?? "?");
+        span.textContent = initialsFromName(historyDisplayName ?? "?");
         wrap.appendChild(span);
       }
       return wrap;
@@ -829,7 +823,7 @@ export function TrackerMap({
           pin.appendChild(img);
         } else {
           const span = document.createElement("span");
-          span.textContent = initials(displayName(loc));
+          span.textContent = initialsFromName(displayName(loc));
           span.style.cssText = `font:700 12px system-ui;color:${mapColors.seaGlass}`;
           pin.appendChild(span);
         }
@@ -909,28 +903,43 @@ export function TrackerMap({
     );
 
     useEffect(() => {
+      if (!mapReady || !historyMode || !analysis || !selectedTimelineId) return;
+      const trip = analysis.trips.find((t) => t.id === selectedTimelineId);
+      if (!trip) return;
+      const map = mapInstance.current;
+      if (!map) return;
+      const bounds = boundsForTripFocus(
+        trip,
+        historyLocations,
+        analysis.stops,
+        analysis.gaps,
+      );
+      if (!bounds) return;
+      const b = new maplibregl.LngLatBounds(bounds[0], bounds[1]);
+      runProgrammaticCamera(() => {
+        map.fitBounds(b, {
+          padding: getPadding(),
+          maxZoom: 15,
+          duration: 900,
+        });
+      });
+    }, [
+      analysis,
+      getPadding,
+      historyLocations,
+      historyMode,
+      mapReady,
+      runProgrammaticCamera,
+      selectedTimelineId,
+    ]);
+
+    useEffect(() => {
       const map = mapInstance.current;
       if (!map || !mapReady) return;
 
-      if (historyMode && selectedKey) {
-        markersRef.current.forEach((m, id) => {
-          if (!id.startsWith("live-")) return;
-          m.remove();
-          markersRef.current.delete(id);
-        });
-        const loc = spread[0];
-        if (loc) {
-          const el = buildPinEl(loc, true);
-          upsertMarker(
-            markersRef.current.get(`live-${personKey(loc)}`),
-            `live-${personKey(loc)}`,
-            loc.displayLon,
-            loc.displayLat,
-            el,
-            map,
-            () => selectPersonFromMap(personKey(loc)),
-          );
-        }
+      if (suppressOverviewPersonMarkers(historyMode, selectedKey)) {
+        markersRef.current.forEach((m) => m.remove());
+        markersRef.current.clear();
         return;
       }
 
@@ -1003,7 +1012,7 @@ export function TrackerMap({
       });
 
       markersRef.current.forEach((marker, id) => {
-        if (!active.has(id) && !id.startsWith("live-")) {
+        if (!active.has(id)) {
           marker.remove();
           markersRef.current.delete(id);
         }
