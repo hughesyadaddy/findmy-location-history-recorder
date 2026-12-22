@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field
 from app import ai
 from app.ai import ai_enabled, classify_place
 from app.db import connect, init_db, row_to_override
+from app.overpass import OverpassClient
+from app.trip_classifier import classify_trip
 from app.resolver import (
     resolve_openapi_single,
     resolve_point,
@@ -180,6 +182,43 @@ def classify(body: ClassifyIn) -> dict[str, Any]:
     if not result:
         raise HTTPException(422, "confidence below threshold")
     return result
+
+
+class TripClassifyItem(BaseModel):
+    id: str
+    points: list[dict[str, Any]] = Field(default_factory=list)
+    distanceM: float = 0
+    durationS: float | None = None
+    localMode: str | None = None
+    localConfidence: str | None = None
+    inNycPack: bool | None = None
+
+
+class TripsClassifyIn(BaseModel):
+    trips: list[TripClassifyItem]
+
+
+@app.post("/places-api/v1/trips/classify")
+async def classify_trips(body: TripsClassifyIn) -> dict[str, Any]:
+    if len(body.trips) > 25:
+        raise HTTPException(400, "At most 25 trips per request")
+    if not body.trips:
+        return {"results": {}}
+
+    conn = connect()
+    results: dict[str, Any] = {}
+    try:
+        async with OverpassClient() as overpass:
+            for trip in body.trips:
+                payload = trip.model_dump()
+                trip_id = payload.pop("id")
+                results[trip_id] = await classify_trip(
+                    payload, conn, overpass, use_cache=True,
+                )
+    finally:
+        conn.close()
+
+    return {"results": results}
 
 
 @app.get("/places-api/v1/people/{user}/anchors")

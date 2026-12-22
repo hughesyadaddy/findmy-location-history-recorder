@@ -1,0 +1,269 @@
+import json
+import math
+import os
+from unittest import mock
+
+import pytest
+from fastapi.testclient import TestClient
+
+os.environ.setdefault("DATA_DIR", "/tmp/kilroy-places-trip-test")
+os.environ["AI_API_KEY"] = ""
+
+from app.db import connect, get_trip_geo_cache, init_db  # noqa: E402
+from app.main import app  # noqa: E402
+from app.overpass import OverpassClient, empty_evidence  # noqa: E402
+from app.trip_classifier import build_inference  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def fresh_db(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from app import db
+
+    db.DATA_DIR = tmp_path
+    db.DB_PATH = tmp_path / "places.db"
+    conn = connect()
+    init_db(conn)
+    conn.close()
+    yield
+
+
+@pytest.fixture
+def client():
+    return TestClient(app)
+
+
+def _offset_m(lat: float, lon: float, bearing_deg: float, dist_m: float) -> tuple[float, float]:
+    br = math.radians(bearing_deg)
+    dlat = dist_m * math.cos(br) / 111_320
+    dlon = dist_m * math.sin(br) / (111_320 * max(0.05, math.cos(math.radians(lat))))
+    return lat + dlat, lon + dlon
+
+
+def _march_points(
+    start_lat: float,
+    start_lon: float,
+    bearing_deg: float,
+    *,
+    steps: int,
+    step_m: float,
+    speed_kmh: float,
+    acc: float = 12.0,
+) -> list[dict]:
+    dt = max(30.0, (step_m / 1000) / (speed_kmh / 3600))
+    tst = 1_700_000_000.0
+    lat, lon = start_lat, start_lon
+    points = [{"lat": lat, "lon": lon, "tst": tst, "acc": acc}]
+    for _ in range(steps - 1):
+        lat, lon = _offset_m(lat, lon, bearing_deg, step_m)
+        tst += dt
+        points.append({"lat": lat, "lon": lon, "tst": tst, "acc": acc})
+    distance_m = step_m * (steps - 1)
+    duration_s = dt * (steps - 1)
+    return points, distance_m, duration_s
+
+
+def _way_line(
+    lat1: float, lon1: float, lat2: float, lon2: float, tags: dict,
+) -> dict:
+    return {
+        "id": 1,
+        "tags": tags,
+        "coords": [(lat1, lon1), (lat2, lon2)],
+    }
+
+
+def test_wrong_way_oneway_bike_13kmh():
+    lat = 40.7500
+    lon0 = -73.9850
+    # Travel west along the street while OSM marks traffic east-only.
+    points, distance_m, duration_s = _march_points(
+        lat, lon0, bearing_deg=270.0, steps=5, step_m=420.0, speed_kmh=13.0,
+    )
+    evidence = {
+        "ways": [
+            _way_line(
+                lat, lon0 - 0.02, lat, lon0 + 0.02,
+                {"highway": "residential", "oneway": "yes"},
+            ),
+        ],
+        "nodes": [],
+    }
+    trip = {
+        "distanceM": distance_m,
+        "durationS": duration_s,
+        "inNycPack": True,
+    }
+    out = build_inference(trip, points, evidence)
+    assert out["mode"] == "bike"
+    assert out["confidence"] in ("high", "medium")
+    assert "Wrong-way on one-way street" in out["signals"]
+
+
+def test_park_path_15kmh_bike():
+    lat = 40.7300
+    lon0 = -73.9900
+    points, distance_m, duration_s = _march_points(
+        lat, lon0, bearing_deg=90.0, steps=6, step_m=350.0, speed_kmh=15.0,
+    )
+    line = _way_line(lat, lon0, lat, lon0 + 0.02, {"highway": "footway"})
+    evidence = {"ways": [line], "nodes": []}
+    trip = {"distanceM": distance_m, "durationS": duration_s, "inNycPack": True}
+    out = build_inference(trip, points, evidence)
+    assert out["mode"] == "bike"
+    assert "Bike lane / park path" in out["signals"]
+
+
+def test_park_path_5kmh_walk():
+    lat = 40.7310
+    lon0 = -73.9910
+    points, distance_m, duration_s = _march_points(
+        lat, lon0, bearing_deg=90.0, steps=5, step_m=90.0, speed_kmh=5.0,
+    )
+    evidence = {
+        "ways": [_way_line(lat, lon0, lat, lon0 + 0.01, {"highway": "path"})],
+        "nodes": [],
+    }
+    trip = {"distanceM": distance_m, "durationS": duration_s, "inNycPack": True}
+    out = build_inference(trip, points, evidence)
+    assert out["mode"] == "walk"
+
+
+def test_motorway_55kmh_car():
+    lat = 41.8800
+    lon0 = -87.6300
+    points, distance_m, duration_s = _march_points(
+        lat, lon0, bearing_deg=90.0, steps=8, step_m=500.0, speed_kmh=55.0,
+    )
+    evidence = {
+        "ways": [
+            _way_line(lat - 0.0001, lon0, lat - 0.0001, lon0 + 0.03, {
+                "highway": "motorway",
+            }),
+        ],
+        "nodes": [],
+    }
+    trip = {"distanceM": distance_m, "durationS": duration_s, "inNycPack": False}
+    out = build_inference(trip, points, evidence)
+    assert out["mode"] == "car"
+    assert "Highway / expressway" in out["signals"]
+
+
+def test_non_nyc_subway_with_stations():
+    lat = 41.8780
+    lon0 = -87.6290
+    points, distance_m, duration_s = _march_points(
+        lat, lon0, bearing_deg=90.0, steps=6, step_m=400.0, speed_kmh=32.0,
+    )
+    evidence = {
+        "ways": [
+            _way_line(lat, lon0, lat, lon0 + 0.02, {"railway": "subway", "name": "Red Line"}),
+        ],
+        "nodes": [
+            {
+                "id": 10,
+                "lat": points[0]["lat"],
+                "lon": points[0]["lon"],
+                "tags": {"railway": "station", "name": "Clark/Lake", "network": "CTA"},
+            },
+            {
+                "id": 11,
+                "lat": points[-1]["lat"],
+                "lon": points[-1]["lon"],
+                "tags": {"station": "subway", "name": "State/Lake"},
+            },
+        ],
+    }
+    trip = {"distanceM": distance_m, "durationS": duration_s, "inNycPack": False}
+    out = build_inference(trip, points, evidence)
+    assert out["mode"] == "subway"
+    assert out.get("transit", {}).get("stations")
+    assert "Clark" in out["reason"] or "State" in out["reason"]
+
+
+def test_non_nyc_no_rail_not_subway():
+    lat = 34.0500
+    lon0 = -118.2500
+    points, distance_m, duration_s = _march_points(
+        lat, lon0, bearing_deg=45.0, steps=5, step_m=300.0, speed_kmh=25.0,
+    )
+    trip = {"distanceM": distance_m, "durationS": duration_s, "inNycPack": False}
+    out = build_inference(trip, points, empty_evidence())
+    assert out["mode"] != "subway"
+    assert out["mode"] != "train"
+
+
+def test_sqlite_cache_avoids_second_overpass_call(client):
+    lat = 40.7500
+    lon0 = -73.9900
+    points, distance_m, duration_s = _march_points(
+        lat, lon0, bearing_deg=90.0, steps=4, step_m=300.0, speed_kmh=12.0,
+    )
+    calls = {"n": 0}
+
+    async def fake_fetch(self, points_arg, *, include_rail):
+        calls["n"] += 1
+        return {
+            "ways": [_way_line(lat, lon0, lat, lon0 + 0.01, {"highway": "footway"})],
+            "nodes": [],
+        }
+
+    with mock.patch.object(OverpassClient, "fetch_trip_evidence", fake_fetch):
+        body = {
+            "trips": [
+                {
+                    "id": "t1",
+                    "points": points,
+                    "distanceM": distance_m,
+                    "durationS": duration_s,
+                    "inNycPack": True,
+                }
+            ]
+        }
+        r1 = client.post("/places-api/v1/trips/classify", json=body)
+        r2 = client.post("/places-api/v1/trips/classify", json=body)
+
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    assert calls["n"] == 1
+    assert r2.json()["results"]["t1"].get("cacheHit") is True
+
+
+def test_overpass_degrade_no_http_500(client):
+    async def fail_fetch(self, points_arg, *, include_rail):
+        return empty_evidence(degraded=True, reason="TimeoutException")
+
+    points, distance_m, duration_s = _march_points(
+        40.7, -74.0, bearing_deg=90.0, steps=3, step_m=200.0, speed_kmh=10.0,
+    )
+    with mock.patch.object(OverpassClient, "fetch_trip_evidence", fail_fetch):
+        r = client.post(
+            "/places-api/v1/trips/classify",
+            json={
+                "trips": [
+                    {
+                        "id": "deg1",
+                        "points": points,
+                        "distanceM": distance_m,
+                        "durationS": duration_s,
+                        "inNycPack": True,
+                    }
+                ]
+            },
+        )
+    assert r.status_code == 200
+    res = r.json()["results"]["deg1"]
+    assert res["source"] == "geo-server"
+    assert "mode" in res
+
+
+def test_trip_geo_cache_roundtrip(tmp_path):
+    conn = connect()
+    init_db(conn)
+    payload = {"mode": "bike", "label": "Cycling", "confidence": "high"}
+    put_key = "abc123"
+    from app.db import put_trip_geo_cache
+
+    put_trip_geo_cache(conn, put_key, payload)
+    assert get_trip_geo_cache(conn, put_key) == payload
+    conn.close()
