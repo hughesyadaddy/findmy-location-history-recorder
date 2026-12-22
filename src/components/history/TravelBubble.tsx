@@ -18,13 +18,17 @@ import {
 } from "@/components/ui/avatarUtils";
 import {
   formatTripDistance,
-  formatTripSpeedMph,
 } from "@/lib/track/transportMode";
 import type { StopPlaceResult, StopSegment, TransportMode, TripSegment } from "@/types/contracts";
+import { SubwayLinePillRow } from "./SubwayLinePill";
 import {
   TRAVEL_MODE_ACCENT,
   adjacentStopsForTrip,
+  formatGeoEvidenceCue,
+  formatSubwayStationRouteCaption,
+  formatTransferStationCaption,
   formatTravelRouteLabel,
+  isCitibikeTrip,
   resolveStopDisplayName,
   tripDurationSeconds,
 } from "./travelBubbleUtils";
@@ -35,6 +39,8 @@ export type TravelBubbleProps = {
   stopPlaces: Readonly<Record<string, StopPlaceResult>>;
   selected: boolean;
   onSelect: (id: string | null) => void;
+  /** Re-frame map when the trip is already selected. */
+  onTripFocus?: (id: string) => void;
   articleRef?: (el: HTMLElement | null) => void;
 };
 
@@ -66,23 +72,16 @@ const MODE_FALLBACK_TITLE: Record<TransportMode, string> = {
 
 export function getTravelModeVisual(trip: TripSegment): ModeVisual {
   const mode: TransportMode = trip.transport?.mode ?? "transit";
+  const subwayLeg = trip.transport?.transit?.legs?.[0];
+  const accent =
+    mode === "subway" && subwayLeg?.colorHex
+      ? subwayLeg.colorHex
+      : TRAVEL_MODE_ACCENT[mode];
   return {
     Icon: MODE_ICON[mode],
     title: trip.transport?.label ?? MODE_FALLBACK_TITLE[mode],
-    accent: TRAVEL_MODE_ACCENT[mode],
+    accent,
   };
-}
-
-function travelMetadataCaption(trip: TripSegment): string | null {
-  const transport = trip.transport;
-  if (!transport) return null;
-  if (transport.avgSpeedKmh > 0) {
-    return `${formatTripSpeedMph(transport.avgSpeedKmh)} avg`;
-  }
-  const reason = transport.reason?.trim();
-  if (!reason) return null;
-  if (reason.length <= 42) return reason;
-  return `${reason.slice(0, 39)}…`;
 }
 
 export function TravelBubble({
@@ -91,21 +90,39 @@ export function TravelBubble({
   stopPlaces,
   selected,
   onSelect,
+  onTripFocus,
   articleRef,
 }: TravelBubbleProps) {
   const visual = getTravelModeVisual(trip);
   const { Icon, title, accent } = visual;
   const mode = trip.transport?.mode ?? "transit";
+  const transport = trip.transport;
+  const transit = transport?.transit;
+  const subwayLegs = transit?.legs ?? [];
   const durationS = tripDurationSeconds(trip);
   const { prev, next } = adjacentStopsForTrip(trip, stops);
   const prevName = prev ? resolveStopDisplayName(prev, stopPlaces) : null;
   const nextName = next ? resolveStopDisplayName(next, stopPlaces) : null;
   const routeLabel = formatTravelRouteLabel(prevName, nextName);
-  const meta = travelMetadataCaption(trip);
+  const evidenceCue = transport ? formatGeoEvidenceCue(transport) : null;
+  const citibike = isCitibikeTrip(transport);
+  const transferCaption = transit ? formatTransferStationCaption(transit) : null;
+  const subwayStationsCaption = subwayLegs.length
+    ? formatSubwayStationRouteCaption(subwayLegs)
+    : null;
 
   const borderMix = `color-mix(in srgb, ${accent} ${selected ? 55 : 38}%, transparent)`;
   const bgMix = `color-mix(in srgb, ${accent} ${selected ? 14 : 9}%, transparent)`;
   const badgeBg = `color-mix(in srgb, ${accent} 22%, transparent)`;
+
+  const handleClick = () => {
+    if (selected) {
+      onTripFocus?.(trip.id);
+      return;
+    }
+    onSelect(trip.id);
+    onTripFocus?.(trip.id);
+  };
 
   return (
     <li className="relative">
@@ -136,7 +153,7 @@ export function TravelBubble({
         <button
           type="button"
           className="fmt-timeline-selectable min-h-[44px] w-full text-left"
-          onClick={() => onSelect(selected ? null : trip.id)}
+          onClick={handleClick}
         >
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -149,9 +166,19 @@ export function TravelBubble({
               >
                 <Icon className="h-4 w-4" aria-hidden />
               </span>
-              <p className="c2-display min-w-0 truncate text-sm font-semibold text-[var(--c2-paper)]">
-                {title}
-              </p>
+              <div className="min-w-0 flex-1">
+                <p className="c2-display truncate text-sm font-semibold text-[var(--c2-paper)]">
+                  {title}
+                </p>
+                {citibike ? (
+                  <span
+                    className="mt-0.5 inline-flex rounded-full bg-[#003087] px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white"
+                    data-testid="citibike-badge"
+                  >
+                    Citi Bike
+                  </span>
+                ) : null}
+              </div>
             </div>
             <span
               className="shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold tabular-nums text-[var(--c2-paper)]"
@@ -163,7 +190,23 @@ export function TravelBubble({
             </span>
           </div>
 
-          {routeLabel ? (
+          {subwayLegs.length > 0 ? (
+            <div className="mt-2 space-y-1">
+              <SubwayLinePillRow legs={subwayLegs} />
+              {transferCaption ? (
+                <p className="text-[10px] font-medium text-[var(--c2-lead)]">
+                  {transferCaption}
+                </p>
+              ) : null}
+              {subwayStationsCaption ? (
+                <p className="truncate text-[10px] text-[var(--c2-muted)]">
+                  {subwayStationsCaption}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
+          {routeLabel && !subwayStationsCaption ? (
             <p className="mt-2 flex min-w-0 items-center gap-1 text-xs text-[var(--c2-lead)]">
               {prevName && nextName ? (
                 <>
@@ -184,9 +227,9 @@ export function TravelBubble({
             <span className="text-[var(--c2-lead)]">
               {formatClockRange(trip.startTst, trip.endTst)}
             </span>
-            {meta ? (
-              <span className="rounded-full border border-[var(--c2-border)] px-2 py-0.5 font-medium text-[var(--c2-lead)]">
-                {meta}
+            {evidenceCue ? (
+              <span className="max-w-[min(100%,14rem)] truncate rounded-full border border-[var(--c2-border)] px-2 py-0.5 font-medium text-[var(--c2-lead)]">
+                {evidenceCue}
               </span>
             ) : null}
           </div>

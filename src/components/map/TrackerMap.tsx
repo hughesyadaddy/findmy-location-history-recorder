@@ -113,12 +113,6 @@ declare global {
   }
 }
 
-declare module "@/types/contracts" {
-  interface TrackerMapHandle {
-    flyToTrip: (tripId: string) => void;
-  }
-}
-
 export function TrackerMap({
   locations,
   selectedKey,

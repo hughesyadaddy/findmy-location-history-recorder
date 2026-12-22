@@ -1,4 +1,5 @@
 import { haversineMeters, type LatLon } from "@/lib/geo/distance";
+import { apiUrl } from "@/lib/config";
 
 export interface SubwayComplex {
   id: string;
@@ -349,6 +350,19 @@ function buildCitibikeGrid(
     grid.set(key, bucket);
   }
   return grid;
+}
+
+/** Fetch NYC transit pack in the browser (respects `NEXT_PUBLIC_BASE_PATH`). */
+export async function fetchNycTransitPack(): Promise<TransitPackIndex | null> {
+  try {
+    const res = await fetch(apiUrl("/data/nyc-transit-pack.json"), {
+      cache: "force-cache",
+    });
+    if (!res.ok) return null;
+    return parseTransitPackJson(await res.json());
+  } catch {
+    return null;
+  }
 }
 
 /** Load pack bundled for tests / SSR (Node or Vitest). */

@@ -39,6 +39,10 @@ export function tripModeLineColor(
 ): string {
   const mode = transport?.mode;
   if (!mode) return fallbackRoute;
+  if (mode === "subway") {
+    const leg = transport?.transit?.legs?.[0];
+    if (leg?.colorHex) return leg.colorHex;
+  }
   return TRIP_MODE_LINE_COLORS[mode] ?? fallbackRoute;
 }
 

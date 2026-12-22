@@ -335,6 +335,7 @@ export interface TrackerMapHandle {
   flyToPerson: (key: string) => void;
   flyToStop: (lat: number, lon: number) => void;
   flyToGap: (gap: GapSegment) => void;
+  flyToTrip: (tripId: string) => void;
 }
 
 export interface AppHeaderProps {

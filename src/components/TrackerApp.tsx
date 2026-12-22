@@ -54,7 +54,8 @@ import { mergeLiveLocations } from "@/lib/live/locationMerge";
 import { createLiveUpdates } from "@/lib/live/websocket";
 import { resetMockProvider } from "@/lib/mock/provider";
 import { filterPeople } from "@/lib/search/peopleSearch";
-import { analyzeTrack } from "@/lib/track";
+import { classifyTripsWithServer } from "@/lib/places/tripsClient";
+import { analyzeTrack, fetchNycTransitPack, type TransitPackIndex } from "@/lib/track";
 import { resolveDateRange } from "@/lib/time/ranges";
 import type {
   AuthState,
@@ -196,9 +197,37 @@ export function TrackerApp() {
   const lastLiveAtRef = useRef(0);
   const historyPersonRef = useRef<string | null>(null);
   const thirtyDayLocationsRef = useRef<RecorderLocation[]>([]);
+  const transitPackRef = useRef<TransitPackIndex | null>(null);
+  const serverEnrichGenRef = useRef(0);
   const urlStateRef = useRef(urlState);
   const selectedKeyRef = useRef<string | null>(null);
   const historyReadyRef = useRef(false);
+
+  useEffect(() => {
+    void fetchNycTransitPack().then((pack) => {
+      transitPackRef.current = pack;
+      setHistoryLocations((prev) => {
+        if (!prev.length || !historyPersonRef.current) return prev;
+        const nowTst = Math.floor(Date.now() / 1000);
+        const rangeWindow = resolveDateRange({
+          preset: urlStateRef.current.range,
+          from: urlStateRef.current.from,
+          to: urlStateRef.current.to,
+        });
+        const nextAnalysis = analyzeTrack(
+          prev,
+          thirtyDayLocationsRef.current,
+          {
+            nowTst,
+            rangeIncludesNow: rangeWindow.toTst >= nowTst - 120,
+            transitPack: pack ?? undefined,
+          },
+        );
+        setAnalysis(nextAnalysis);
+        return prev;
+      });
+    });
+  }, []);
 
   const hudInsets = useHudInsets({
     header: headerRef,
@@ -406,6 +435,7 @@ export function TrackerApp() {
             {
               nowTst,
               rangeIncludesNow: true,
+              transitPack: transitPackRef.current ?? undefined,
             },
           );
           setAnalysis(nextAnalysis);
@@ -486,6 +516,7 @@ export function TrackerApp() {
         const nextAnalysis = analyzeTrack(active, thirtyDay, {
           nowTst,
           rangeIncludesNow,
+          transitPack: transitPackRef.current ?? undefined,
         });
         setHistoryLocations(active);
         thirtyDayLocationsRef.current = thirtyDay;
@@ -536,9 +567,46 @@ export function TrackerApp() {
       mapRef.current?.flyToGap(gap);
       return;
     }
+    const trip = analysis.trips.find((t) => t.id === urlState.selectedId);
+    if (trip) {
+      mapRef.current?.flyToTrip(trip.id);
+      return;
+    }
     const stop = analysis.stops.find((s) => s.id === urlState.selectedId);
     if (stop) mapRef.current?.flyToStop(stop.lat, stop.lon);
   }, [analysis, urlState.selectedId]);
+
+  useEffect(() => {
+    if (!analysis || !historyLocations.length || mock) return;
+    const gen = ++serverEnrichGenRef.current;
+    void classifyTripsWithServer(analysis.trips, historyLocations, {
+      transitPack: transitPackRef.current,
+    }).then((upgrades) => {
+      if (gen !== serverEnrichGenRef.current) return;
+      if (!Object.keys(upgrades).length) return;
+      setAnalysis((prev) => {
+        if (!prev) return prev;
+        let changed = false;
+        const trips = prev.trips.map((trip) => {
+          const nextTransport = upgrades[trip.id];
+          if (!nextTransport) return trip;
+          changed = true;
+          return { ...trip, transport: nextTransport };
+        });
+        return changed ? { ...prev, trips } : prev;
+      });
+    });
+  }, [analysis, historyLocations, mock]);
+
+  const onTripFocus = useCallback(
+    (tripId: string) => {
+      mapRef.current?.flyToTrip(tripId);
+      if (isMobile) {
+        sheetRef.current?.minimizeToBar();
+      }
+    },
+    [isMobile],
+  );
 
   useEffect(() => {
     if (!urlState.selectedId || !analysis || !historyReady) return;
@@ -661,11 +729,14 @@ export function TrackerApp() {
         const trip = analysis.trips.find((t) => t.id === urlState.selectedId);
         if (trip) {
           const label = trip.transport?.label ?? "Travel";
+          const lines = trip.transport?.transit?.legs?.flatMap((l) => l.lines) ?? [];
+          const lineBit =
+            lines.length > 0 ? ` · ${[...new Set(lines)].join("/")}` : "";
           const dur = formatDurationSeconds(
             Math.max(0, trip.durationS ?? trip.endTst - trip.startTst),
           );
           const dist = formatTripDistance(trip.distanceM);
-          return `${label} · ${dur} · ${dist}`;
+          return `${label}${lineBit} · ${dur} · ${dist}`;
         }
       }
       const recency = formatRelativeTime(selectedPerson.last?.tst);
@@ -761,6 +832,7 @@ export function TrackerApp() {
           stopPlaces={stopPlaces}
           selectedId={urlState.selectedId}
           onSelect={onTimelineSelect}
+          onTripFocus={onTripFocus}
           onFixStop={setFixStop}
           onRenameStop={handleQuickRename}
           loading={historyFetching}

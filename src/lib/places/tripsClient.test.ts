@@ -1,0 +1,107 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { RecorderLocation, TripSegment } from "@/types/contracts";
+import {
+  __resetTripsClientCacheForTests,
+  classifyTripsWithServer,
+} from "./tripsClient";
+
+vi.mock("@/lib/config", () => ({
+  isMockEnabled: vi.fn(() => false),
+}));
+
+vi.mock("@/lib/api/client", () => ({
+  apiFetch: vi.fn(),
+  assertOk: vi.fn(async (res: Response) => {
+    if (!res.ok) throw new Error(String(res.status));
+  }),
+}));
+
+import { isMockEnabled } from "@/lib/config";
+import { apiFetch } from "@/lib/api/client";
+
+const trip = (id: string): TripSegment => ({
+  kind: "trip",
+  id,
+  startTst: 1_700_000_000,
+  endTst: 1_700_001_000,
+  distanceM: 1200,
+  pointTsts: [1_700_000_000, 1_700_001_000],
+  transport: {
+    mode: "bike",
+    label: "Cycling",
+    confidence: "low",
+    avgSpeedKmh: 14,
+    maxSpeedKmh: 18,
+    reason: "Moderate speed",
+  },
+});
+
+const loc: RecorderLocation = {
+  username: "u",
+  device: "d",
+  topic: "t",
+  lat: 40.75,
+  lon: -73.99,
+  tst: 1_700_000_500,
+};
+
+describe("classifyTripsWithServer", () => {
+  afterEach(() => {
+    __resetTripsClientCacheForTests();
+    vi.mocked(apiFetch).mockReset();
+    vi.mocked(isMockEnabled).mockReturnValue(false);
+  });
+
+  it("returns {} in mock mode without calling the API", async () => {
+    vi.mocked(isMockEnabled).mockReturnValue(true);
+    const out = await classifyTripsWithServer([trip("t1")], [loc]);
+    expect(out).toEqual({});
+    expect(apiFetch).not.toHaveBeenCalled();
+  });
+
+  it("batches up to 25 trips per request", async () => {
+    const trips = Array.from({ length: 30 }, (_, i) => trip(`t${i}`));
+    vi.mocked(apiFetch).mockImplementation(async () => ({
+      ok: true,
+      json: async () => ({ results: {} }),
+    }) as Response);
+
+    await classifyTripsWithServer(trips, [loc]);
+    expect(apiFetch).toHaveBeenCalledTimes(2);
+    const firstBody = JSON.parse(
+      vi.mocked(apiFetch).mock.calls[0]![1]!.body as string,
+    );
+    expect(firstBody.trips).toHaveLength(25);
+  });
+
+  it("fails gracefully when the API errors", async () => {
+    vi.mocked(apiFetch).mockRejectedValue(new Error("network"));
+    const out = await classifyTripsWithServer([trip("t1")], [loc]);
+    expect(out).toEqual({});
+  });
+
+  it("merges classify results by trip id", async () => {
+    vi.mocked(apiFetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        results: {
+          t1: {
+            mode: "car",
+            label: "Driving",
+            confidence: "high",
+            reason: "Expressway",
+            avgSpeedKmh: 42,
+            maxSpeedKmh: 55,
+            signals: ["Highway / expressway"],
+            source: "geo-server",
+          },
+        },
+      }),
+    } as Response);
+
+    const out = await classifyTripsWithServer([trip("t1")], [loc]);
+    expect(out.t1?.mode).toBe("car");
+    expect(out.t1?.source).toBe("geo-server");
+    expect(out.t1?.reason).toBe("Expressway");
+  });
+});
