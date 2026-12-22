@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RecorderLocation, TripSegment } from "@/types/contracts";
 import {
   __resetTripsClientCacheForTests,
+  __shouldEnrichTripForTests,
   classifyTripsWithServer,
+  hasVerifiedGeoLocalTransport,
+  isDegradedServerClassifyResult,
 } from "./tripsClient";
 
 vi.mock("@/lib/config", () => ({
@@ -103,5 +106,102 @@ describe("classifyTripsWithServer", () => {
     expect(out.t1?.mode).toBe("car");
     expect(out.t1?.source).toBe("geo-server");
     expect(out.t1?.reason).toBe("Expressway");
+  });
+
+  it("skips verified geo-local MTA subway trips (no API call)", async () => {
+    const subwayTrip: TripSegment = {
+      ...trip("mta1"),
+      transport: {
+        mode: "subway",
+        label: "Subway",
+        confidence: "high",
+        avgSpeedKmh: 28,
+        maxSpeedKmh: 35,
+        reason: "F train",
+        source: "geo-local",
+        transit: {
+          system: "nyc-subway",
+          legs: [
+            {
+              lines: ["F"],
+              fromStation: "Jay St",
+              toStation: "Lexington Av/63 St",
+              colorHex: "#ff6319",
+              textColorHex: "#ffffff",
+            },
+          ],
+          transfers: [],
+          signals: [],
+        },
+      },
+    };
+    const out = await classifyTripsWithServer([subwayTrip], [loc]);
+    expect(out).toEqual({});
+    expect(apiFetch).not.toHaveBeenCalled();
+    expect(__shouldEnrichTripForTests(subwayTrip, [loc], undefined)).toBe(false);
+    expect(hasVerifiedGeoLocalTransport(subwayTrip.transport!)).toBe(true);
+  });
+
+  it("ignores degraded osm_degraded server results (does not overwrite local labels)", async () => {
+    const ambiguousTrip: TripSegment = {
+      ...trip("t-deg"),
+      transport: {
+        mode: "subway",
+        label: "Subway",
+        confidence: "low",
+        avgSpeedKmh: 14,
+        maxSpeedKmh: 18,
+        reason: "Ambiguous",
+        source: "geo-local",
+      },
+    };
+    vi.mocked(apiFetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        results: {
+          "t-deg": {
+            mode: "bike",
+            label: "Cycling",
+            confidence: "low",
+            reason: "Moderate speed",
+            signals: ["osm_degraded:ConnectError"],
+            source: "geo-server",
+          },
+        },
+      }),
+    } as Response);
+
+    const out = await classifyTripsWithServer([ambiguousTrip], [loc]);
+    expect(out["t-deg"]).toBeUndefined();
+    expect(isDegradedServerClassifyResult({
+      mode: "bike",
+      signals: ["osm_degraded:ConnectError"],
+      source: "geo-server",
+    })).toBe(true);
+    expect(isDegradedServerClassifyResult({
+      mode: "bike",
+      signals: [],
+      source: "kinematic",
+    })).toBe(true);
+  });
+
+  it("ignores kinematic source responses from the server", async () => {
+    vi.mocked(apiFetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        results: {
+          t1: {
+            mode: "bike",
+            label: "Cycling",
+            confidence: "low",
+            source: "kinematic",
+            signals: ["osm_degraded:ConnectError"],
+          },
+        },
+      }),
+    } as Response);
+
+    const out = await classifyTripsWithServer([trip("t1")], [loc]);
+    expect(out.t1).toBeUndefined();
   });
 });

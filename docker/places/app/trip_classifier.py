@@ -425,6 +425,7 @@ def build_inference(
                 confidence = "low"
                 reason = "Higher speed (limited map data)"
 
+    degraded = bool(stats.get("degraded"))
     result = {
         "mode": mode,
         "label": LABEL_BY_MODE.get(mode, mode.title()),
@@ -435,7 +436,7 @@ def build_inference(
         "distanceM": round(metrics["distanceM"], 1),
         "durationS": round(metrics["durationS"], 1),
         "signals": signals,
-        "source": "geo-server",
+        "source": "kinematic" if degraded else "geo-server",
     }
 
     if mode in ("subway", "train") and stats["station_hits"]:
@@ -444,7 +445,7 @@ def build_inference(
         ))[:3]
         result["transit"] = {"stations": names}
 
-    if stats.get("degraded"):
+    if degraded:
         signals.append(f"osm_degraded:{evidence.get('degrade_reason', 'unknown')}")
         if confidence == "high":
             result["confidence"] = "medium"

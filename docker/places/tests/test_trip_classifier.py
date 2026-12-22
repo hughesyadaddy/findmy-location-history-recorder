@@ -4,6 +4,7 @@ import math
 import os
 from unittest import mock
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -254,7 +255,8 @@ def test_overpass_degrade_no_http_500(client):
         )
     assert r.status_code == 200
     res = r.json()["results"]["deg1"]
-    assert res["source"] == "geo-server"
+    assert res["source"] == "kinematic"
+    assert "osm_degraded:TimeoutException" in res["signals"]
     assert "mode" in res
 
 
@@ -331,6 +333,114 @@ def test_overpass_rate_lock_isolated_per_event_loop():
     finally:
         loop_b.close()
     assert lock_a is not lock_b
+
+
+def test_build_inference_degraded_uses_kinematic_source():
+    lat = 40.7500
+    lon0 = -73.9900
+    points, distance_m, duration_s = _march_points(
+        lat, lon0, bearing_deg=90.0, steps=4, step_m=300.0, speed_kmh=12.0,
+    )
+    trip = {"distanceM": distance_m, "durationS": duration_s, "inNycPack": True}
+    out = build_inference(trip, points, empty_evidence(degraded=True, reason="ConnectError"))
+    assert out["source"] == "kinematic"
+    assert any(s.startswith("osm_degraded:") for s in out["signals"])
+
+
+@pytest.mark.asyncio
+async def test_overpass_mirror_failover_on_connect_error(monkeypatch):
+    from app import overpass as op
+
+    monkeypatch.setattr(
+        op,
+        "overpass_url_list",
+        lambda: [
+            "https://mirror-dead.example/api/interpreter",
+            "https://mirror-ok.example/api/interpreter",
+        ],
+    )
+    op.reset_working_mirror_index_for_tests()
+
+    calls: list[str] = []
+
+    class FakeResponse:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"elements": []}
+
+    async def fake_post(url: str, **kwargs):
+        calls.append(url)
+        if "mirror-dead" in url:
+            raise httpx.ConnectError("connection refused")
+        return FakeResponse()
+
+    client = httpx.AsyncClient(timeout=5.0)
+    client.post = fake_post  # type: ignore[method-assign, assignment]
+    op._last_request_monotonic = 0.0
+    monkeypatch.setattr(op, "_min_interval_s", 0.0)
+
+    points = [{"lat": 40.75, "lon": -73.99, "tst": 1.0, "acc": 10.0}]
+    over = op.OverpassClient(client=client)
+    evidence = await over.fetch_trip_evidence(points, include_rail=False)
+    assert not evidence.get("degraded")
+    assert len(calls) == 2
+    assert "mirror-dead" in calls[0]
+    assert "mirror-ok" in calls[1]
+
+
+@pytest.mark.asyncio
+async def test_overpass_mirror_failover_on_503(monkeypatch):
+    from app import overpass as op
+
+    monkeypatch.setattr(
+        op,
+        "overpass_url_list",
+        lambda: [
+            "https://mirror-503.example/api/interpreter",
+            "https://mirror-ok.example/api/interpreter",
+        ],
+    )
+    op.reset_working_mirror_index_for_tests()
+    calls: list[str] = []
+
+    class Resp503:
+        status_code = 503
+
+        def raise_for_status(self):
+            raise httpx.HTTPStatusError("503", request=mock.Mock(), response=mock.Mock())
+
+        def json(self):
+            return {}
+
+    class Resp200:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"elements": []}
+
+    async def fake_post(url: str, **kwargs):
+        calls.append(url)
+        if "mirror-503" in url:
+            return Resp503()
+        return Resp200()
+
+    client = httpx.AsyncClient(timeout=5.0)
+    client.post = fake_post  # type: ignore[method-assign, assignment]
+    op._last_request_monotonic = 0.0
+    monkeypatch.setattr(op, "_min_interval_s", 0.0)
+
+    points = [{"lat": 40.75, "lon": -73.99, "tst": 1.0, "acc": 10.0}]
+    over = op.OverpassClient(client=client)
+    evidence = await over.fetch_trip_evidence(points, include_rail=False)
+    assert not evidence.get("degraded")
+    assert len(calls) == 2
 
 
 def test_trip_geo_cache_roundtrip(tmp_path):
