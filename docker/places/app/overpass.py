@@ -13,9 +13,13 @@ import httpx
 
 from app.geo import haversine_m
 
-OVERPASS_URL = os.environ.get(
-    "OVERPASS_URL", "https://overpass-api.de/api/interpreter"
-).strip()
+DEFAULT_OVERPASS_URLS = (
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+)
+
+OVERPASS_REQUEST_TIMEOUT = httpx.Timeout(12.0, connect=4.0)
 OVERPASS_TIMEOUT_S = float(os.environ.get("OVERPASS_TIMEOUT_S", "10"))
 USER_AGENT = os.environ.get(
     "OVERPASS_USER_AGENT", "findmy-places/1.0 (trip-classifier; contact=local)"
@@ -31,6 +35,24 @@ _min_interval_s = float(os.environ.get("OVERPASS_MIN_INTERVAL_S", "1.0"))
 _rate_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
     weakref.WeakKeyDictionary()
 )
+_working_mirror_index = 0
+
+
+def overpass_url_list() -> list[str]:
+    """Resolved Overpass interpreter endpoints (ordered)."""
+    multi = os.environ.get("OVERPASS_URLS", "").strip()
+    if multi:
+        return [u.strip() for u in multi.split(",") if u.strip()]
+    single = os.environ.get("OVERPASS_URL", "").strip()
+    if single:
+        return [single]
+    return list(DEFAULT_OVERPASS_URLS)
+
+
+def reset_working_mirror_index_for_tests() -> None:
+    """Test helper: start mirror rotation from the first URL."""
+    global _working_mirror_index
+    _working_mirror_index = 0
 
 
 def _get_rate_lock() -> asyncio.Lock:
@@ -158,21 +180,65 @@ def build_overpass_query(
     )
 
 
+def _should_failover_response(res: httpx.Response) -> bool:
+    return res.status_code == 429 or res.status_code >= 500
+
+
+def _should_failover_exception(exc: BaseException) -> bool:
+    return isinstance(
+        exc,
+        (
+            httpx.ConnectError,
+            httpx.ConnectTimeout,
+            httpx.ReadTimeout,
+            httpx.NetworkError,
+        ),
+    )
+
+
 async def _throttled_post(client: httpx.AsyncClient, query: str) -> httpx.Response:
-    global _last_request_monotonic
+    global _last_request_monotonic, _working_mirror_index
+    urls = overpass_url_list()
+    if not urls:
+        raise httpx.ConnectError("no Overpass URLs configured")
+
     sem = _get_semaphore()
+    last_exc: BaseException | None = None
+    last_bad_response: httpx.Response | None = None
+    n = len(urls)
+
     async with sem:
-        async with _get_rate_lock():
-            now = time.monotonic()
-            wait = _min_interval_s - (now - _last_request_monotonic)
-            if wait > 0:
-                await asyncio.sleep(wait)
-            _last_request_monotonic = time.monotonic()
-        return await client.post(
-            OVERPASS_URL,
-            data={"data": query},
-            headers={"User-Agent": USER_AGENT},
-        )
+        for attempt in range(n):
+            idx = (_working_mirror_index + attempt) % n
+            url = urls[idx]
+            async with _get_rate_lock():
+                now = time.monotonic()
+                wait = _min_interval_s - (now - _last_request_monotonic)
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                _last_request_monotonic = time.monotonic()
+            try:
+                res = await client.post(
+                    url,
+                    data={"data": query},
+                    headers={"User-Agent": USER_AGENT},
+                )
+            except Exception as exc:
+                if _should_failover_exception(exc):
+                    last_exc = exc
+                    continue
+                raise
+            if _should_failover_response(res):
+                last_bad_response = res
+                continue
+            _working_mirror_index = idx
+            return res
+
+    if last_exc is not None:
+        raise last_exc
+    if last_bad_response is not None:
+        return last_bad_response
+    raise httpx.ConnectError("all Overpass mirrors failed")
 
 
 class OverpassClient:
@@ -184,7 +250,7 @@ class OverpassClient:
 
     async def __aenter__(self) -> OverpassClient:
         if self._own_client:
-            self._client = httpx.AsyncClient(timeout=OVERPASS_TIMEOUT_S)
+            self._client = httpx.AsyncClient(timeout=OVERPASS_REQUEST_TIMEOUT)
         return self
 
     async def __aexit__(self, *args: object) -> None:

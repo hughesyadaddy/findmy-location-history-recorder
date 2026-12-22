@@ -12,6 +12,13 @@ import type {
 const BATCH_SIZE = 25;
 const CLASSIFY_TIMEOUT_MS = 25_000;
 
+const SERVER_PROOF_SURFACE_SIGNALS = new Set([
+  "Wrong-way on one-way street",
+  "Bike lane / park path",
+  "Highway / expressway",
+  "Road corridor",
+]);
+
 type ServerClassifyResult = {
   mode?: string;
   label?: string;
@@ -44,6 +51,23 @@ function tripMidpointInsidePack(
   return isInsideTransitPack(mid.lat, mid.lon, pack);
 }
 
+/** Verified Layer-1 geo-local match that must not be sent for server re-classification. */
+export function hasVerifiedGeoLocalTransport(t: TransportInference): boolean {
+  if (t.source !== "geo-local") return false;
+  if (t.subtype === "citibike") return true;
+  if (t.mode === "plane") return true;
+  const legCount = t.transit?.legs?.length ?? 0;
+  if (legCount > 0 && (t.mode === "subway" || t.mode === "train" || t.mode === "transit")) {
+    return true;
+  }
+  return false;
+}
+
+export function isDegradedServerClassifyResult(raw: ServerClassifyResult): boolean {
+  if (raw.source != null && raw.source !== "geo-server") return true;
+  return Boolean(raw.signals?.some((s) => s.startsWith("osm_degraded")));
+}
+
 function shouldEnrichTrip(
   trip: TripSegment,
   locations: readonly RecorderLocation[],
@@ -51,15 +75,8 @@ function shouldEnrichTrip(
 ): boolean {
   const t = trip.transport;
   if (!t) return true;
+  if (hasVerifiedGeoLocalTransport(t)) return false;
   if (t.source === "geo-server") return false;
-  if (
-    t.source === "geo-local" &&
-    t.confidence === "high" &&
-    t.mode === "subway" &&
-    (t.transit?.legs?.length ?? 0) > 0
-  ) {
-    return false;
-  }
   if (t.confidence !== "high") return true;
   if (t.mode === "car" || t.mode === "bike" || t.mode === "transit" || t.mode === "walk") {
     return true;
@@ -68,25 +85,65 @@ function shouldEnrichTrip(
   return false;
 }
 
+function serverProvesNonSubway(raw: ServerClassifyResult): boolean {
+  if (raw.source !== "geo-server" || raw.confidence !== "high" || raw.mode === "subway") {
+    return false;
+  }
+  return Boolean(
+    raw.signals?.some((s) => SERVER_PROOF_SURFACE_SIGNALS.has(s)),
+  );
+}
+
+function shouldApplyServerOverLocal(
+  existing: TransportInference | undefined,
+  raw: ServerClassifyResult,
+): boolean {
+  if (isDegradedServerClassifyResult(raw)) return false;
+  const verifiedMta =
+    existing?.source === "geo-local" &&
+    existing.mode === "subway" &&
+    (existing.transit?.legs?.length ?? 0) > 0;
+  if (!verifiedMta) return true;
+  if (raw.mode === "subway") return true;
+  return serverProvesNonSubway(raw);
+}
+
 function serverToTransport(
   existing: TransportInference | undefined,
   raw: ServerClassifyResult,
-): TransportInference {
-  const mode = (raw.mode ?? existing?.mode ?? "transit") as TransportMode;
+): TransportInference | undefined {
+  if (!shouldApplyServerOverLocal(existing, raw)) return undefined;
+
+  let mode = (raw.mode ?? existing?.mode ?? "transit") as TransportMode;
   const signals = raw.signals ?? [];
-  const mergedTransit = existing?.transit
-    ? {
-        ...existing.transit,
-        signals: [...new Set([...(existing.transit.signals ?? []), ...signals])],
-      }
-    : raw.transit?.stations?.length
-      ? {
-          system: "osm-rail" as const,
-          legs: [],
-          transfers: raw.transit.stations,
-          signals,
-        }
-      : undefined;
+
+  if (
+    existing?.source === "geo-local" &&
+    existing.mode === "subway" &&
+    (existing.transit?.legs?.length ?? 0) > 0 &&
+    mode !== "subway" &&
+    !serverProvesNonSubway(raw)
+  ) {
+    mode = "subway";
+  }
+
+  const isRailMode = mode === "subway" || mode === "train" || mode === "transit";
+  let mergedTransit = existing?.transit;
+  if (!isRailMode) {
+    mergedTransit = undefined;
+  } else if (existing?.transit) {
+    mergedTransit = {
+      ...existing.transit,
+      signals: [...new Set([...(existing.transit.signals ?? []), ...signals])],
+    };
+  } else if (raw.transit?.stations?.length) {
+    mergedTransit = {
+      system: "osm-rail" as const,
+      legs: [],
+      transfers: raw.transit.stations,
+      signals,
+    };
+  }
 
   return {
     mode,
@@ -95,7 +152,7 @@ function serverToTransport(
     avgSpeedKmh: raw.avgSpeedKmh ?? existing?.avgSpeedKmh ?? 0,
     maxSpeedKmh: raw.maxSpeedKmh ?? existing?.maxSpeedKmh ?? 0,
     reason: raw.reason ?? existing?.reason ?? "",
-    subtype: existing?.subtype,
+    subtype: isRailMode ? existing?.subtype : mode === "bike" ? existing?.subtype : undefined,
     transit: mergedTransit,
     source: "geo-server",
   };
@@ -141,8 +198,9 @@ async function classifyBatch(
   const out: Record<string, TransportInference> = {};
   for (const trip of batch) {
     const raw = data.results?.[trip.id];
-    if (!raw) continue;
+    if (!raw || isDegradedServerClassifyResult(raw)) continue;
     const merged = serverToTransport(trip.transport, raw);
+    if (!merged) continue;
     memoryCache.set(trip.id, merged);
     out[trip.id] = merged;
   }
@@ -216,4 +274,13 @@ export async function classifyTripsWithServer(
 export function __resetTripsClientCacheForTests(): void {
   memoryCache.clear();
   inFlightById.clear();
+}
+
+/** @internal test helper */
+export function __shouldEnrichTripForTests(
+  trip: TripSegment,
+  locations: readonly RecorderLocation[],
+  pack: TransitPackIndex | undefined,
+): boolean {
+  return shouldEnrichTrip(trip, locations, pack);
 }
