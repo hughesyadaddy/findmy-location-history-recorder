@@ -312,3 +312,27 @@ describe("analyzeTrack transport enrichment", () => {
     }
   });
 });
+
+describe("inferTransportMode — NYC geo-local guard", () => {
+  it("suppresses kinematic subway when inside NYC pack coverage", () => {
+    const t0 = BASE_TST;
+    const points: RecorderLocation[] = [
+      loc(t0, NYC_LAT, NYC_LON, { acc: 55 }),
+      loc(t0 + 6 * 60, NYC_LAT + 0.004, NYC_LON, { acc: 60 }),
+      loc(t0 + 14 * 60, NYC_LAT + 0.012, NYC_LON, { acc: 58 }),
+    ];
+    const seg: TripSegment = {
+      kind: "trip",
+      id: "trip-nyc",
+      startTst: t0,
+      endTst: t0 + 14 * 60,
+      distanceM: 2500,
+      pointTsts: points.map((p) => p.tst),
+      durationS: 14 * 60,
+    };
+    const suppressed = inferTransportMode(seg, points, {
+      suppressSubwayHeuristic: true,
+    });
+    expect(suppressed.mode).not.toBe("subway");
+  });
+});

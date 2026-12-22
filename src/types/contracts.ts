@@ -81,6 +81,26 @@ export type TransportMode =
   | "plane"
   | "transit";
 
+export interface SubwayLeg {
+  lines: string[];
+  fromStation: string;
+  toStation: string;
+  colorHex: string;
+  textColorHex: string;
+}
+
+export interface TransitDetails {
+  system:
+    | "nyc-subway"
+    | "lirr"
+    | "metro-north"
+    | "osm-rail"
+    | "citibike";
+  legs: SubwayLeg[];
+  transfers: string[];
+  signals: string[];
+}
+
 /** Inferred mode for a trip from Find My GPS sampling patterns. */
 export interface TransportInference {
   mode: TransportMode;
@@ -91,6 +111,9 @@ export interface TransportInference {
   maxSpeedKmh: number;
   /** Short plain-English explanation for the timeline UI. */
   reason: string;
+  subtype?: "citibike" | "ebike" | "subway" | "commuter_rail" | "regional_rail";
+  transit?: TransitDetails;
+  source?: "kinematic" | "geo-local" | "geo-server";
 }
 
 export interface TripSegment {

@@ -234,7 +234,11 @@ function mphSnippet(kmh: number): string {
   return formatTripSpeedMph(kmh);
 }
 
-function subwaySignature(metrics: TripMotionMetrics): boolean {
+function subwaySignature(
+  metrics: TripMotionMetrics,
+  suppressHeuristic?: boolean,
+): boolean {
+  if (suppressHeuristic) return false;
   const { distanceM, avgSpeedKmh, maxSpeedKmh } = metrics;
   if (distanceM < 800 || distanceM > 35_000) return false;
   if (avgSpeedKmh < 8 || avgSpeedKmh > 58) return false;
@@ -262,9 +266,15 @@ function surfaceGpsSteady(metrics: TripMotionMetrics): boolean {
 /**
  * Deterministic transport mode from trip distance, speeds, gaps, and accuracy.
  */
+export interface InferTransportModeOptions {
+  /** When true, never kinematically classify as subway (NYC uses geo-local matcher). */
+  suppressSubwayHeuristic?: boolean;
+}
+
 export function inferTransportMode(
   trip: TripSegment,
   tripPoints: readonly RecorderLocation[],
+  options?: InferTransportModeOptions,
 ): TransportInference {
   const metrics = computeMetrics(trip, tripPoints);
   const {
@@ -303,7 +313,7 @@ export function inferTransportMode(
     straightness >= 0.7 &&
     ((avgSpeedKmh >= 65 && avgSpeedKmh <= 220) || maxSpeedKmh >= 85);
 
-  if (trainLike && !subwaySignature(metrics)) {
+  if (trainLike && !subwaySignature(metrics, options?.suppressSubwayHeuristic)) {
     return result(
       "train",
       straightness >= 0.8 ? "high" : "medium",
@@ -312,7 +322,7 @@ export function inferTransportMode(
     );
   }
 
-  if (subwaySignature(metrics)) {
+  if (subwaySignature(metrics, options?.suppressSubwayHeuristic)) {
     const gapMin = Math.round(metrics.maxGapS / 60);
     const accBit =
       metrics.degradedAccRatio >= 0.45 ? "Degraded GPS" : "Underground signal gap";
@@ -409,7 +419,7 @@ export function inferTransportMode(
   if (
     effectiveAvg >= 15 &&
     effectiveAvg <= 135 &&
-    !subwaySignature(metrics) &&
+    !subwaySignature(metrics, options?.suppressSubwayHeuristic) &&
     effectiveAvg > 24
   ) {
     return result(
@@ -424,7 +434,7 @@ export function inferTransportMode(
     effectiveAvg >= 15 &&
     effectiveAvg <= 135 &&
     surfaceGpsSteady(metrics) &&
-    !subwaySignature(metrics)
+    !subwaySignature(metrics, options?.suppressSubwayHeuristic)
   ) {
     return result(
       "car",
