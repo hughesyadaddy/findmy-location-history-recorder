@@ -24,6 +24,13 @@ export {
   type SegmentResult,
 } from "./segment";
 export {
+  collectTripPoints,
+  enrichTripsWithTransport,
+  formatTripDistance,
+  formatTripSpeedMph,
+  inferTransportMode,
+} from "./transportMode";
+export {
   BUBBLE_RADIUS_BASE,
   BUBBLE_RADIUS_MAX,
   HEAT_MAX,

@@ -72,6 +72,27 @@ export interface StopSegment {
   pointCount?: number;
 }
 
+export type TransportMode =
+  | "walk"
+  | "bike"
+  | "car"
+  | "subway"
+  | "train"
+  | "plane"
+  | "transit";
+
+/** Inferred mode for a trip from Find My GPS sampling patterns. */
+export interface TransportInference {
+  mode: TransportMode;
+  /** e.g. "Walking", "Cycling", "Driving", "Subway", "Train", "Flight", "Transit" */
+  label: string;
+  confidence: "high" | "medium" | "low";
+  avgSpeedKmh: number;
+  maxSpeedKmh: number;
+  /** Short plain-English explanation for the timeline UI. */
+  reason: string;
+}
+
 export interface TripSegment {
   kind: "trip";
   id: string;
@@ -80,6 +101,8 @@ export interface TripSegment {
   distanceM: number;
   /** Point timestamps along the trip (no intermediate map dots in UI). */
   pointTsts: number[];
+  durationS?: number;
+  transport?: TransportInference;
 }
 
 /** Unaccounted time with no location fixes (signal loss / sharing paused). */
