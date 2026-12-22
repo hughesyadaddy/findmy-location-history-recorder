@@ -80,6 +80,52 @@ export interface TripSegment {
   distanceM: number;
   /** Point timestamps along the trip (no intermediate map dots in UI). */
   pointTsts: number[];
+  /** Inferred mode of travel when geo/kinematic classifiers run. */
+  transport?: TransportInference;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Transport inference (shard-1B)                                             */
+/* -------------------------------------------------------------------------- */
+
+export type InferredTransportMode =
+  | "walk"
+  | "run"
+  | "bike"
+  | "car"
+  | "transit"
+  | "subway"
+  | "train"
+  | "plane"
+  | "ferry"
+  | "unknown";
+
+export interface SubwayLeg {
+  lines: string[];
+  fromStation: string;
+  toStation: string;
+  colorHex: string;
+  textColorHex: string;
+}
+
+export interface TransitDetails {
+  system:
+    | "nyc-subway"
+    | "lirr"
+    | "metro-north"
+    | "osm-rail"
+    | "citibike";
+  legs: SubwayLeg[];
+  transfers: string[];
+  signals: string[];
+}
+
+export interface TransportInference {
+  mode: InferredTransportMode;
+  confidence?: "high" | "medium" | "low";
+  subtype?: "citibike" | "ebike" | "subway" | "commuter_rail" | "regional_rail";
+  transit?: TransitDetails;
+  source?: "kinematic" | "geo-local" | "geo-server";
 }
 
 /** Unaccounted time with no location fixes (signal loss / sharing paused). */
