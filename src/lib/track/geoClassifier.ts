@@ -16,7 +16,30 @@ import {
   type CommuterBranch,
   type TransitPackIndex,
 } from "./transitPack";
-import { inferTransportMode } from "./transportMode";
+import {
+  inferTransportMode,
+  type InferTransportModeOptions,
+} from "./transportMode";
+
+type GeoTransportOverlay = Partial<TransportInference> &
+  Pick<TransportInference, "mode">;
+
+function withGeoOverlay(
+  trip: TripSegment,
+  points: RecorderLocation[],
+  overlay: GeoTransportOverlay,
+  kinematicOptions?: InferTransportModeOptions,
+): TransportInference {
+  const durationS = trip.durationS ?? Math.max(1, trip.endTst - trip.startTst);
+  const base = inferTransportMode({ ...trip, durationS }, points, kinematicOptions);
+  return {
+    ...base,
+    ...overlay,
+    source: overlay.source ?? "geo-local",
+    label: overlay.label ?? base.label,
+    reason: overlay.reason ?? base.reason,
+  };
+}
 
 const CITIBIKE_DOCK_M = 130;
 const CITIBIKE_MIN_KMH = 7;
@@ -64,7 +87,7 @@ function nearAirport(
 function detectFlight(
   points: RecorderLocation[],
   pack: TransitPackIndex,
-): TransportInference | null {
+): GeoTransportOverlay | null {
   if (points.length < 2) return null;
   const start = points[0]!;
   const end = points.at(-1)!;
@@ -76,7 +99,7 @@ function detectFlight(
     return {
       mode: "plane",
       confidence: avg > 150 ? "high" : "medium",
-      source: "geo-local",
+      reason: `Airport to airport · ${startAp.code} → ${endAp.code}`,
     };
   }
   if (
@@ -87,7 +110,7 @@ function detectFlight(
     return {
       mode: "plane",
       confidence: "high",
-      source: "geo-local",
+      reason: "Long-range flight corridor",
     };
   }
   return null;
@@ -96,7 +119,7 @@ function detectFlight(
 function matchCommuterRail(
   points: RecorderLocation[],
   pack: TransitPackIndex,
-): TransportInference | null {
+): GeoTransportOverlay | null {
   if (points.length < 2) return null;
   const start = points[0]!;
   const end = points.at(-1)!;
@@ -153,14 +176,14 @@ function matchCommuterRail(
     subtype,
     confidence: "medium",
     transit,
-    source: "geo-local",
+    reason: `${o.station.name} → ${d.station.name}`,
   };
 }
 
 function matchCitibike(
   points: RecorderLocation[],
   pack: TransitPackIndex,
-): TransportInference | null {
+): GeoTransportOverlay | null {
   if (points.length < 2) return null;
   const start = points[0]!;
   const end = points.at(-1)!;
@@ -183,14 +206,17 @@ function matchCitibike(
     mode: "bike",
     subtype: "citibike",
     confidence: "high",
-    source: "geo-local",
+    reason: "Citi Bike dock to dock",
   };
 }
 
 export function classifyTripGeo(input: TripGeoInput): TransportInference {
-  const { points, gaps, pack } = input;
+  const { trip, points, gaps, pack } = input;
+  const durationS = trip.durationS ?? Math.max(1, trip.endTst - trip.startTst);
+  const tripWithDuration = { ...trip, durationS };
+
   if (points.length < 2) {
-    return { mode: "unknown", confidence: "low", source: "kinematic" };
+    return inferTransportMode(tripWithDuration, points);
   }
 
   const insideNyc =
@@ -198,28 +224,48 @@ export function classifyTripGeo(input: TripGeoInput): TransportInference {
     (isInsideTransitPack(points[0]!.lat, points[0]!.lon, pack) ||
       isInsideTransitPack(points.at(-1)!.lat, points.at(-1)!.lon, pack));
 
+  const kinOpts: InferTransportModeOptions = {
+    suppressSubwayHeuristic: insideNyc,
+  };
+
   if (pack) {
     const flight = detectFlight(points, pack);
-    if (flight) return flight;
+    if (flight) {
+      return withGeoOverlay(tripWithDuration, points, flight, kinOpts);
+    }
 
     const subway = matchSubwayTrip(pack, { points, gaps });
-    if (subway) return subway;
+    if (subway) {
+      const lines = subway.transit?.legs.flatMap((l) => l.lines) ?? [];
+      return withGeoOverlay(
+        tripWithDuration,
+        points,
+        {
+          ...subway,
+          reason:
+            lines.length > 0
+              ? `NYC Subway · ${[...new Set(lines)].join("/")}`
+              : "NYC Subway (geo-local)",
+        },
+        kinOpts,
+      );
+    }
 
     const bike = matchCitibike(points, pack);
-    if (bike) return bike;
+    if (bike) {
+      return withGeoOverlay(tripWithDuration, points, bike, kinOpts);
+    }
 
     const commuter = matchCommuterRail(points, pack);
-    if (commuter) return commuter;
+    if (commuter) {
+      return withGeoOverlay(tripWithDuration, points, commuter, kinOpts);
+    }
   }
 
-  return inferTransportMode({
-    points,
-    gaps,
-    insideNycPack: insideNyc,
-  });
+  return inferTransportMode(tripWithDuration, points, kinOpts);
 }
 
-export function enrichTripsWithTransport(
+export function enrichTripsWithGeoTransport(
   trips: TripSegment[],
   locations: RecorderLocation[],
   gaps: GapSegment[],

@@ -13,7 +13,11 @@ import { ProfileCard } from "@/components/people/ProfileCard";
 import { AuthExpiredBanner } from "@/components/ui/AuthExpiredBanner";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Avatar } from "@/components/ui/Avatar";
-import { formatRelativeTime } from "@/components/ui/avatarUtils";
+import {
+  formatDurationSeconds,
+  formatRelativeTime,
+} from "@/components/ui/avatarUtils";
+import { formatTripDistance } from "@/lib/track/transportMode";
 import { useAppZoomPrevention } from "@/hooks/useAppZoomPrevention";
 import { useHudInsets } from "@/hooks/useHudInsets";
 import { useIsMobile } from "@/hooks/useMediaQuery";
@@ -653,6 +657,15 @@ export function TrackerApp() {
           return (
             place?.name?.trim() || stop.placeLabel || "Selected stop"
           );
+        }
+        const trip = analysis.trips.find((t) => t.id === urlState.selectedId);
+        if (trip) {
+          const label = trip.transport?.label ?? "Travel";
+          const dur = formatDurationSeconds(
+            Math.max(0, trip.durationS ?? trip.endTst - trip.startTst),
+          );
+          const dist = formatTripDistance(trip.distanceM);
+          return `${label} · ${dur} · ${dist}`;
         }
       }
       const recency = formatRelativeTime(selectedPerson.last?.tst);

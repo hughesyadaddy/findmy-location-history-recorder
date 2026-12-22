@@ -306,7 +306,7 @@ function passesHardGate(
 export function matchSubwayTrip(
   pack: TransitPackIndex,
   input: SubwayMatchInput,
-): TransportInference | null {
+): Pick<TransportInference, "mode" | "subtype" | "confidence" | "transit"> | null {
   const { points, gaps } = input;
   if (points.length < 2) return null;
 
@@ -392,6 +392,5 @@ export function matchSubwayTrip(
     subtype: "subway",
     confidence: best.score < 400 ? "high" : "medium",
     transit,
-    source: "geo-local",
   };
 }

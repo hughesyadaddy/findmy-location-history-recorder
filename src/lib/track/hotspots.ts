@@ -14,6 +14,7 @@ import {
 } from "./constants";
 import { filterLocations } from "./filter";
 import { segmentFilteredPoints, type SegmentOptions } from "./segment";
+import { enrichTripsWithTransport } from "./transportMode";
 
 export interface HotspotPresentation extends HotspotCluster {
   visitDays: number;
@@ -153,7 +154,11 @@ export function analyzeTrack(
   segmentOptions?: SegmentOptions,
 ): TrackAnalysis {
   const filtered = filterLocations(activeLocations);
-  const { stops, trips, gaps } = segmentFilteredPoints(filtered, segmentOptions);
+  const { stops, trips: rawTrips, gaps } = segmentFilteredPoints(
+    filtered,
+    segmentOptions,
+  );
+  const trips = enrichTripsWithTransport(rawTrips, filtered);
   const sorted = [...filtered].sort((a, b) => a.tst - b.tst);
   const fromTst = sorted[0]?.tst ?? 0;
   const toTst = sorted[sorted.length - 1]?.tst ?? 0;

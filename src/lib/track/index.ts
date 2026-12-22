@@ -24,6 +24,14 @@ export {
   type SegmentResult,
 } from "./segment";
 export {
+  collectTripPoints,
+  enrichTripsWithTransport,
+  formatTripDistance,
+  formatTripSpeedMph,
+  inferTransportMode,
+  type InferTransportModeOptions,
+} from "./transportMode";
+export {
   BUBBLE_RADIUS_BASE,
   BUBBLE_RADIUS_MAX,
   HEAT_MAX,
@@ -56,14 +64,12 @@ export {
 export { matchSubwayTrip, type SubwayMatchInput } from "./subwayMatcher";
 export {
   classifyTripGeo,
-  enrichTripsWithTransport,
+  enrichTripsWithGeoTransport,
   type TripGeoInput,
 } from "./geoClassifier";
-export { inferTransportMode, type KinematicContext } from "./transportMode";
 
 import type { RecorderLocation, TrackAnalysis } from "@/types/contracts";
-import { filterLocations } from "./filter";
-import { enrichTripsWithTransport } from "./geoClassifier";
+import { enrichTripsWithGeoTransport } from "./geoClassifier";
 import { analyzeTrack as analyzeTrackBase } from "./hotspots";
 import type { SegmentOptions } from "./segment";
 import type { TransitPackIndex } from "./transitPack";
@@ -84,10 +90,10 @@ export function analyzeTrack(
     segmentOptions,
   );
   if (!transitPack) return analysis;
-  const filtered = filterLocations(activeLocations);
+  const filtered = [...activeLocations].sort((a, b) => a.tst - b.tst);
   return {
     ...analysis,
-    trips: enrichTripsWithTransport(
+    trips: enrichTripsWithGeoTransport(
       analysis.trips,
       filtered,
       analysis.gaps,

@@ -72,33 +72,14 @@ export interface StopSegment {
   pointCount?: number;
 }
 
-export interface TripSegment {
-  kind: "trip";
-  id: string;
-  startTst: number;
-  endTst: number;
-  distanceM: number;
-  /** Point timestamps along the trip (no intermediate map dots in UI). */
-  pointTsts: number[];
-  /** Inferred mode of travel when geo/kinematic classifiers run. */
-  transport?: TransportInference;
-}
-
-/* -------------------------------------------------------------------------- */
-/* Transport inference (shard-1B)                                             */
-/* -------------------------------------------------------------------------- */
-
-export type InferredTransportMode =
+export type TransportMode =
   | "walk"
-  | "run"
   | "bike"
   | "car"
-  | "transit"
   | "subway"
   | "train"
   | "plane"
-  | "ferry"
-  | "unknown";
+  | "transit";
 
 export interface SubwayLeg {
   lines: string[];
@@ -120,12 +101,31 @@ export interface TransitDetails {
   signals: string[];
 }
 
+/** Inferred mode for a trip from Find My GPS sampling patterns. */
 export interface TransportInference {
-  mode: InferredTransportMode;
-  confidence?: "high" | "medium" | "low";
+  mode: TransportMode;
+  /** e.g. "Walking", "Cycling", "Driving", "Subway", "Train", "Flight", "Transit" */
+  label: string;
+  confidence: "high" | "medium" | "low";
+  avgSpeedKmh: number;
+  maxSpeedKmh: number;
+  /** Short plain-English explanation for the timeline UI. */
+  reason: string;
   subtype?: "citibike" | "ebike" | "subway" | "commuter_rail" | "regional_rail";
   transit?: TransitDetails;
   source?: "kinematic" | "geo-local" | "geo-server";
+}
+
+export interface TripSegment {
+  kind: "trip";
+  id: string;
+  startTst: number;
+  endTst: number;
+  distanceM: number;
+  /** Point timestamps along the trip (no intermediate map dots in UI). */
+  pointTsts: number[];
+  durationS?: number;
+  transport?: TransportInference;
 }
 
 /** Unaccounted time with no location fixes (signal loss / sharing paused). */

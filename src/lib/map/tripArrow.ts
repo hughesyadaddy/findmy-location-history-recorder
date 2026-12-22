@@ -105,24 +105,53 @@ export function drawTripArrowChevron(
   ctx.fill();
 }
 
-export function registerTripArrowImage(
-  map: MapLibreMap,
+type TripArrowRegState = { theme: ResolvedMapTheme };
+
+const tripArrowRegistration = new WeakMap<MapLibreMap, TripArrowRegState>();
+
+function buildTripArrowImageData(
   theme: ResolvedMapTheme,
-): void {
-  if (map.hasImage(TRIP_ARROW_IMAGE)) {
-    map.removeImage(TRIP_ARROW_IMAGE);
-  }
+): ImageData | null {
   const size = TRIP_ARROW_SPRITE_SIZE;
   const pixelRatio = TRIP_ARROW_PIXEL_RATIO;
   const canvas = document.createElement("canvas");
   canvas.width = size * pixelRatio;
   canvas.height = size * pixelRatio;
   const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+  if (!ctx) return null;
   ctx.scale(pixelRatio, pixelRatio);
   ctx.clearRect(0, 0, size, size);
   const { fill, stroke } = TRIP_ARROW_THEME_STYLES[theme];
   drawTripArrowChevron(ctx, size, fill, stroke);
-  const imageData = ctx.getImageData(0, 0, size * pixelRatio, size * pixelRatio);
-  map.addImage(TRIP_ARROW_IMAGE, imageData, { pixelRatio });
+  return ctx.getImageData(0, 0, size * pixelRatio, size * pixelRatio);
+}
+
+export function registerTripArrowImage(
+  map: MapLibreMap,
+  theme: ResolvedMapTheme,
+): void {
+  const prev = tripArrowRegistration.get(map);
+  if (prev?.theme === theme && map.hasImage(TRIP_ARROW_IMAGE)) {
+    return;
+  }
+
+  const imageData = buildTripArrowImageData(theme);
+  if (!imageData) return;
+
+  const pixelRatio = TRIP_ARROW_PIXEL_RATIO;
+  if (map.hasImage(TRIP_ARROW_IMAGE)) {
+    try {
+      map.updateImage(TRIP_ARROW_IMAGE, imageData);
+    } catch {
+      try {
+        map.removeImage(TRIP_ARROW_IMAGE);
+      } catch {
+        /* ignore */
+      }
+      map.addImage(TRIP_ARROW_IMAGE, imageData, { pixelRatio });
+    }
+  } else {
+    map.addImage(TRIP_ARROW_IMAGE, imageData, { pixelRatio });
+  }
+  tripArrowRegistration.set(map, { theme });
 }
