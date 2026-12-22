@@ -12,6 +12,7 @@ import {
   formatGapPillLabel,
   formatStopPillLabel,
   stopLabelPriority,
+  tripModeLineColor,
   tripRecencyStyle,
 } from "@/lib/map/labels";
 import {
@@ -251,6 +252,7 @@ export function buildTripsGeoJson(
     ranked.map((t, i) => [t.id, i] as const),
   );
   const features: GeoJSON.Feature<GeoJSON.LineString>[] = [];
+  const hasSelection = selectedId != null;
   const corridorFan = new Map<string, number>();
   for (const trip of trips) {
     const raw = tripCoordinates(trip, locations);
@@ -277,7 +279,11 @@ export function buildTripsGeoJson(
       recencyRank,
       tripCount,
       selected,
+      hasSelection,
     );
+    const lineColor = selected
+      ? tripModeLineColor(trip.transport, C2_SKY)
+      : C2_SKY;
     features.push({
       type: "Feature",
       properties: {
@@ -288,7 +294,7 @@ export function buildTripsGeoJson(
         lineWidth,
         distanceM: trip.distanceM,
         durationS: Math.max(0, trip.endTst - trip.startTst),
-        lineColor: C2_SKY,
+        lineColor,
       },
       geometry: {
         type: "LineString",

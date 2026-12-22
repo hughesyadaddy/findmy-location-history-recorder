@@ -14,6 +14,8 @@ import {
   tripsArrowsLayerLayout,
 } from "@/lib/map/tripArrow";
 
+const LAYER_TRIPS_SELECTED_CASING = "fmt-trips-selected-casing";
+
 export type HistoryGeo = {
   hotspots: GeoJSON.FeatureCollection;
   stops: GeoJSON.FeatureCollection;
@@ -135,9 +137,21 @@ function addHistoryLayers(
       filter: ["==", ["get", "selected"], true],
       paint: {
         "line-color": colors.amber,
-        "line-width": 7,
-        "line-opacity": 0.42,
-        "line-blur": 1.2,
+        "line-width": 8,
+        "line-opacity": 0.28,
+        "line-blur": 1.4,
+      },
+      layout: { "line-cap": "round", "line-join": "round" },
+    });
+    map.addLayer({
+      id: LAYER_TRIPS_SELECTED_CASING,
+      type: "line",
+      source: SOURCE.trips,
+      filter: ["==", ["get", "selected"], true],
+      paint: {
+        "line-color": theme === "dark" ? "#0F172A" : "#FFFFFF",
+        "line-width": 7.5,
+        "line-opacity": 0.92,
       },
       layout: { "line-cap": "round", "line-join": "round" },
     });
@@ -146,7 +160,7 @@ function addHistoryLayers(
       type: "line",
       source: SOURCE.trips,
       paint: {
-        "line-color": colors.route,
+        "line-color": ["coalesce", ["get", "lineColor"], colors.route],
         "line-width": ["coalesce", ["get", "lineWidth"], 3],
         "line-opacity": ["coalesce", ["get", "lineOpacity"], 0.9],
       },
@@ -318,7 +332,11 @@ export function applyHistoryPaint(map: MapLibreMap, colors: MapThemeColors): voi
     ]);
   }
   if (map.getLayer(LAYER.tripsLine)) {
-    map.setPaintProperty(LAYER.tripsLine, "line-color", colors.route);
+    map.setPaintProperty(LAYER.tripsLine, "line-color", [
+      "coalesce",
+      ["get", "lineColor"],
+      colors.route,
+    ]);
   }
   if (map.getLayer(LAYER.gapsLine)) {
     map.setPaintProperty(LAYER.gapsLine, "line-color", colors.gapLine);
@@ -354,7 +372,7 @@ export function syncHistoryGeoJson(
   data: HistoryGeo,
   colors: MapThemeColors,
   theme: ResolvedMapTheme,
-): void {
+): () => void {
   const run = () => {
     applyBasemapTone(map, theme);
     addHistoryLayers(map, colors, theme);
@@ -370,7 +388,7 @@ export function syncHistoryGeoJson(
     g?.setData(data.gaps);
     b?.setData(data.breadcrumbs);
   };
-  whenStyleReady(map, run);
+  return whenStyleReady(map, run);
 }
 
 export function clearHistoryGeoJson(map: MapLibreMap): void {

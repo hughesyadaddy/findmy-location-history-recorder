@@ -4,6 +4,7 @@ import {
   formatGapPillLabel,
   formatStopPillLabel,
   stopLabelPriority,
+  tripModeLineColor,
   tripRecencyStyle,
 } from "@/lib/map/labels";
 
@@ -23,7 +24,14 @@ describe("stop and gap pill labels", () => {
 describe("tripRecencyStyle", () => {
   it("keeps selected and newest trips bright", () => {
     expect(tripRecencyStyle(2, 5, true).lineOpacity).toBe(0.95);
+    expect(tripRecencyStyle(2, 5, true).lineWidth).toBe(5);
     expect(tripRecencyStyle(0, 5, false).lineOpacity).toBe(0.95);
+  });
+
+  it("dims non-selected trips when another trip is selected", () => {
+    const dimmed = tripRecencyStyle(0, 5, false, true);
+    expect(dimmed.lineOpacity).toBe(0.12);
+    expect(dimmed.lineWidth).toBe(1.8);
   });
 
   it("fades older trips into 0.22–0.38 band", () => {
@@ -31,6 +39,14 @@ describe("tripRecencyStyle", () => {
     expect(oldest.lineOpacity).toBeGreaterThanOrEqual(0.22);
     expect(oldest.lineOpacity).toBeLessThanOrEqual(0.38);
     expect(oldest.lineWidth).toBeLessThan(3.25);
+  });
+});
+
+describe("tripModeLineColor", () => {
+  it("maps transport modes to vivid strokes", () => {
+    expect(tripModeLineColor({ mode: "walk" } as never, "#ccc")).toBe("#10B981");
+    expect(tripModeLineColor({ mode: "car" } as never, "#ccc")).toBe("#3B82F6");
+    expect(tripModeLineColor(undefined, "#38BDF8")).toBe("#38BDF8");
   });
 });
 

@@ -4,6 +4,10 @@ import type {
   StopSegment,
   TripSegment,
 } from "@/types/contracts";
+import {
+  coordinatesNearlyCollinear,
+  smoothLineCoordinates,
+} from "@/lib/map/smooth";
 
 type LonLat = [number, number];
 
@@ -82,13 +86,41 @@ export function coordinatesForTripFocus(
   return coords;
 }
 
+/** Includes smoothed arc vertices so curved two-point trips stay in frame. */
+export function smoothedCoordinatesForTripFocus(
+  trip: TripSegment,
+  locations: RecorderLocation[],
+  stops: StopSegment[],
+  gaps: GapSegment[],
+): LonLat[] {
+  const anchored = coordinatesForTripFocus(trip, locations, stops, gaps);
+  if (anchored.length < 2) return anchored;
+  const sparseArc =
+    anchored.length === 2 || coordinatesNearlyCollinear(anchored);
+  return smoothLineCoordinates(anchored, 8, {
+    fanIndex: sparseArc ? 0 : 0,
+  });
+}
+
+/** Dynamic max zoom so short walks zoom in tighter. */
+export function maxZoomForTripDistance(distanceM: number): number {
+  if (distanceM < 400) return 16.5;
+  if (distanceM < 2000) return 15.5;
+  return 14.5;
+}
+
 export function boundsForTripFocus(
   trip: TripSegment,
   locations: RecorderLocation[],
   stops: StopSegment[],
   gaps: GapSegment[],
 ): [[number, number], [number, number]] | null {
-  const coords = coordinatesForTripFocus(trip, locations, stops, gaps);
+  const coords = smoothedCoordinatesForTripFocus(
+    trip,
+    locations,
+    stops,
+    gaps,
+  );
   if (!coords.length) return null;
   let west = coords[0]![0];
   let east = coords[0]![0];
