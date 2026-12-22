@@ -1,3 +1,4 @@
+import json
 import os
 import sqlite3
 from pathlib import Path
@@ -48,7 +49,37 @@ def init_db(conn: sqlite3.Connection) -> None:
             confidence REAL NOT NULL,
             reason TEXT
         );
+
+        CREATE TABLE IF NOT EXISTS trip_geo_cache (
+            corridor_key TEXT PRIMARY KEY,
+            result_json TEXT NOT NULL,
+            created_at TEXT DEFAULT (datetime('now'))
+        );
         """
+    )
+    conn.commit()
+
+
+def get_trip_geo_cache(conn: sqlite3.Connection, key: str) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT result_json FROM trip_geo_cache WHERE corridor_key = ?",
+        (key,),
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        return json.loads(row["result_json"])
+    except json.JSONDecodeError:
+        return None
+
+
+def put_trip_geo_cache(conn: sqlite3.Connection, key: str, result: dict[str, Any]) -> None:
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO trip_geo_cache (corridor_key, result_json)
+        VALUES (?, ?)
+        """,
+        (key, json.dumps(result)),
     )
     conn.commit()
 
