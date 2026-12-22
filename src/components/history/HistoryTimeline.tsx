@@ -17,6 +17,7 @@ import type {
 } from "@/types/contracts";
 import { InlinePlaceName } from "@/components/history/InlinePlaceName";
 import { hotspotForStop } from "./geoMatch";
+import { TravelBubble } from "./TravelBubble";
 
 type TimelineRow =
   | { kind: "stop"; stop: StopSegment }
@@ -99,16 +100,20 @@ export function HistoryTimeline({
       {rows.map((row) => {
         if (row.kind === "trip") {
           const { trip } = row;
+          const selected = selectedId === trip.id;
           return (
-            <li key={trip.id} className="relative pl-4">
-              <div
-                className="absolute left-0 top-0 bottom-0 w-px bg-[var(--c2-sky)] opacity-60"
-                aria-hidden
-              />
-              <p className="text-xs font-medium text-[var(--c2-sky)]">
-                Travel · {Math.round(trip.distanceM)} m
-              </p>
-            </li>
+            <TravelBubble
+              key={trip.id}
+              trip={trip}
+              stops={analysis.stops}
+              stopPlaces={stopPlaces}
+              selected={selected}
+              onSelect={onSelect}
+              articleRef={(el) => {
+                if (el) rowRefs.current.set(trip.id, el);
+                else rowRefs.current.delete(trip.id);
+              }}
+            />
           );
         }
 
