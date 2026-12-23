@@ -15,6 +15,7 @@ import {
 import { filterLocations } from "./filter";
 import { segmentFilteredPoints, type SegmentOptions } from "./segment";
 import { enrichTripsWithTransport } from "./transportMode";
+import { collapseDriftTrips } from "./driftCollapse";
 
 export interface HotspotPresentation extends HotspotCluster {
   visitDays: number;
@@ -158,7 +159,8 @@ export function analyzeTrack(
     filtered,
     segmentOptions,
   );
-  const trips = enrichTripsWithTransport(rawTrips, filtered);
+  const collapsed = collapseDriftTrips(stops, rawTrips, gaps, filtered);
+  const trips = enrichTripsWithTransport(collapsed.trips, filtered);
   const sorted = [...filtered].sort((a, b) => a.tst - b.tst);
   const fromTst = sorted[0]?.tst ?? 0;
   const toTst = sorted[sorted.length - 1]?.tst ?? 0;
@@ -169,7 +171,7 @@ export function analyzeTrack(
     deviceKey: deviceKeyFromLocations(activeLocations),
     fromTst,
     toTst,
-    stops,
+    stops: collapsed.stops,
     trips,
     gaps,
     hotspots,

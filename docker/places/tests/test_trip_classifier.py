@@ -113,7 +113,24 @@ def test_park_path_15kmh_bike():
     trip = {"distanceM": distance_m, "durationS": duration_s, "inNycPack": True}
     out = build_inference(trip, points, evidence)
     assert out["mode"] == "bike"
-    assert "Bike lane / park path" in out["signals"]
+    assert "Near a bike lane or path" in out["signals"]
+
+
+def test_mixed_fast_segment_not_walk():
+    lat = 40.7320
+    lon0 = -73.9920
+    points = [
+        {"lat": lat, "lon": lon0, "tst": 1_700_000_000.0, "acc": 10.0},
+        {"lat": lat + 0.012, "lon": lon0, "tst": 1_700_000_180.0, "acc": 10.0},
+        {"lat": lat + 0.0125, "lon": lon0, "tst": 1_700_001_200.0, "acc": 10.0},
+    ]
+    trip = {
+        "distanceM": 4200.0,
+        "durationS": 1200.0,
+        "inNycPack": True,
+    }
+    out = build_inference(trip, points, empty_evidence())
+    assert out["mode"] != "walk"
 
 
 def test_park_path_5kmh_walk():

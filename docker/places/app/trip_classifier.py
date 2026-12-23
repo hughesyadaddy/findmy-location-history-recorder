@@ -31,6 +31,9 @@ BIKEWAY_SNAP_M = 35.0
 MOTORWAY_SNAP_M = 50.0
 RAIL_SNAP_M = 250.0
 STATION_SNAP_M = 600.0
+WALK_MAX_GOOD_SEGMENT_KMH = 12.0
+CHIP_BIKE_PATH = "Near a bike lane or path"
+CHIP_SLOW_PATH = "Slow pace near a walking or bike path"
 def _max_batch_seconds() -> float:
     return float(os.environ.get("TRIPS_CLASSIFY_MAX_BATCH_SECONDS", "15.0"))
 
@@ -347,13 +350,18 @@ def build_inference(
         if 7 <= avg_kmh <= 28:
             mode = "bike"
             confidence = "high" if bike_ratio >= 0.65 else "medium"
-            signals.append("Bike lane / park path")
+            signals.append(CHIP_BIKE_PATH)
             reason = signals[0]
-        elif avg_kmh < 7.5:
+        elif avg_kmh < 7.5 and metrics["maxSpeedKmh"] <= WALK_MAX_GOOD_SEGMENT_KMH:
             mode = "walk"
             confidence = "high" if bike_ratio >= 0.6 else "medium"
-            signals.append("Bike lane / park path")
-            reason = "Slow travel on walk/bike path"
+            signals.append(CHIP_BIKE_PATH)
+            reason = CHIP_SLOW_PATH
+        elif avg_kmh < 9 and metrics["maxSpeedKmh"] > WALK_MAX_GOOD_SEGMENT_KMH:
+            mode = "bike"
+            confidence = "low"
+            signals.append(CHIP_BIKE_PATH)
+            reason = "Mixed movement, then slow pace"
 
     elif stats["motorway_snaps"] >= max(2, stats["sampled_fixes"] // 4):
         mode = "car"
@@ -412,7 +420,7 @@ def build_inference(
                 reason = "Local GPS heuristics"
                 signals.append("local_fallback")
         if mode is None:
-            if avg_kmh < 7.5:
+            if avg_kmh < 7.5 and metrics["maxSpeedKmh"] <= WALK_MAX_GOOD_SEGMENT_KMH:
                 mode = "walk"
                 confidence = "low"
                 reason = "Low average speed"
