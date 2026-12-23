@@ -1,3 +1,4 @@
+import { WALK_MAX_GOOD_SEGMENT_KMH } from "@/lib/track/constants";
 import { apiFetch, assertOk } from "@/lib/api/client";
 import { isMockEnabled } from "@/lib/config";
 import { collectTripPoints } from "@/lib/track/transportMode";
@@ -97,7 +98,9 @@ function serverProvesNonSubway(raw: ServerClassifyResult): boolean {
 
 function localFastSegmentRulesOutWalk(existing: TransportInference | undefined): boolean {
   if (!existing) return false;
-  return existing.mode === "walk" && existing.maxSpeedKmh > 12;
+  // The local classifier already turns fast-segment legs into Driving/Cycling, so
+  // the guard must not depend on the local mode still being "walk".
+  return existing.maxSpeedKmh > WALK_MAX_GOOD_SEGMENT_KMH;
 }
 
 function shouldApplyServerOverLocal(
