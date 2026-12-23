@@ -83,6 +83,68 @@ describe("classifyTripsWithServer", () => {
     expect(out).toEqual({});
   });
 
+  it("does not let a server Walking result override a local leg with a fast segment", async () => {
+    const fastLeg: TripSegment = {
+      ...trip("leg-home"),
+      transport: {
+        mode: "car",
+        label: "Driving",
+        confidence: "low",
+        avgSpeedKmh: 6.9,
+        maxSpeedKmh: 28.7,
+        reason: "Road speeds",
+      },
+    };
+    vi.mocked(apiFetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        results: {
+          "leg-home": {
+            mode: "walk",
+            label: "Walking",
+            confidence: "low",
+            reason: "Slow pace near a walking or bike path",
+            signals: ["Near a bike lane or path"],
+            source: "geo-server",
+          },
+        },
+      }),
+    } as Response);
+    const out = await classifyTripsWithServer([fastLeg], [loc]);
+    expect(out["leg-home"]).toBeUndefined();
+  });
+
+  it("still applies a server Walking result when the local leg never exceeds 12 km/h", async () => {
+    const slowLeg: TripSegment = {
+      ...trip("slow"),
+      transport: {
+        mode: "bike",
+        label: "Cycling",
+        confidence: "low",
+        avgSpeedKmh: 4,
+        maxSpeedKmh: 7,
+        reason: "Slow",
+      },
+    };
+    vi.mocked(apiFetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        results: {
+          slow: {
+            mode: "walk",
+            label: "Walking",
+            confidence: "low",
+            reason: "Slow pace",
+            signals: [],
+            source: "geo-server",
+          },
+        },
+      }),
+    } as Response);
+    const out = await classifyTripsWithServer([slowLeg], [loc]);
+    expect(out.slow?.mode).toBe("walk");
+  });
+
   it("merges classify results by trip id", async () => {
     vi.mocked(apiFetch).mockResolvedValue({
       ok: true,
