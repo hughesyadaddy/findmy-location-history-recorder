@@ -15,6 +15,7 @@ const CLASSIFY_TIMEOUT_MS = 25_000;
 const SERVER_PROOF_SURFACE_SIGNALS = new Set([
   "Wrong-way on one-way street",
   "Bike lane / park path",
+  "Near a bike lane or path",
   "Highway / expressway",
   "Road corridor",
 ]);
@@ -94,11 +95,22 @@ function serverProvesNonSubway(raw: ServerClassifyResult): boolean {
   );
 }
 
+function localFastSegmentRulesOutWalk(existing: TransportInference | undefined): boolean {
+  if (!existing) return false;
+  return existing.mode === "walk" && existing.maxSpeedKmh > 12;
+}
+
 function shouldApplyServerOverLocal(
   existing: TransportInference | undefined,
   raw: ServerClassifyResult,
 ): boolean {
   if (isDegradedServerClassifyResult(raw)) return false;
+  if (
+    raw.mode === "walk" &&
+    localFastSegmentRulesOutWalk(existing)
+  ) {
+    return false;
+  }
   const verifiedMta =
     existing?.source === "geo-local" &&
     existing.mode === "subway" &&

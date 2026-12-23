@@ -5,6 +5,7 @@ import type {
   TripSegment,
 } from "@/types/contracts";
 import { haversineMeters, pathLengthM } from "@/lib/geo/distance";
+import { WALK_MAX_GOOD_SEGMENT_KMH } from "./constants";
 
 const METERS_PER_FOOT = 0.3048;
 const METERS_PER_MILE = 1609.344;
@@ -47,6 +48,7 @@ interface TripMotionMetrics {
   distanceM: number;
   avgSpeedKmh: number;
   maxSpeedKmh: number;
+  maxGoodAccSegmentKmh: number;
   straightness: number;
   maxGapS: number;
   gapCount: number;
@@ -91,6 +93,7 @@ function computeMetrics(
     distanceM > 0 ? (distanceM / 1000) / (durationS / 3600) : 0;
 
   let maxSpeedKmh = 0;
+  let maxGoodAccSegmentKmh = 0;
   let maxGapS = 0;
   let gapCount = 0;
   let degradedAccSamples = 0;
@@ -108,15 +111,19 @@ function computeMetrics(
       const gapS = b.tst - a.tst;
       const segM = haversineMeters(a.lat, a.lon, b.lat, b.lon);
       const segSpeed = segmentSpeedKmh(a, b);
+      const accA = a.acc;
+      const accB = b.acc;
 
       if (!isGlitchTeleport(segSpeed, segM, gapS)) {
         maxSpeedKmh = Math.max(maxSpeedKmh, segSpeed);
+        const goodAcc =
+          (accA == null || accA < 50) && (accB == null || accB < 50);
+        if (goodAcc) {
+          maxGoodAccSegmentKmh = Math.max(maxGoodAccSegmentKmh, segSpeed);
+        }
       }
 
       if (gapS > maxGapS) maxGapS = gapS;
-
-      const accA = a.acc;
-      const accB = b.acc;
       const degradedSegment =
         (accA != null && accA >= 50) || (accB != null && accB >= 50);
 
@@ -202,6 +209,7 @@ function computeMetrics(
     distanceM,
     avgSpeedKmh,
     maxSpeedKmh,
+    maxGoodAccSegmentKmh,
     straightness,
     maxGapS,
     gapCount,
@@ -291,6 +299,10 @@ export function inferTransportMode(
       ? (avgSpeedKmh + medianVelKmh) / 2
       : avgSpeedKmh;
 
+  const tooFastForWalk =
+    maxSpeedKmh > WALK_MAX_GOOD_SEGMENT_KMH ||
+    metrics.maxGoodAccSegmentKmh > WALK_MAX_GOOD_SEGMENT_KMH;
+
   if (
     avgSpeedKmh >= 180 ||
     (distanceM >= 150_000 && avgSpeedKmh >= 140) ||
@@ -347,6 +359,7 @@ export function inferTransportMode(
   }
 
   if (
+    !tooFastForWalk &&
     distanceM < 500 &&
     effectiveAvg <= 10 &&
     maxSpeedKmh <= 15
@@ -359,12 +372,25 @@ export function inferTransportMode(
     );
   }
 
-  if (effectiveAvg <= 8.5 && maxSpeedKmh <= 13) {
+  if (!tooFastForWalk && effectiveAvg <= 8.5 && maxSpeedKmh <= 13) {
     return result(
       "walk",
       "high",
       metrics,
       `Slow pace · ${mphSnippet(avgSpeedKmh)} avg`,
+    );
+  }
+
+  if (
+    tooFastForWalk &&
+    effectiveAvg < 9 &&
+    maxSpeedKmh > WALK_MAX_GOOD_SEGMENT_KMH
+  ) {
+    return result(
+      "bike",
+      "low",
+      metrics,
+      `Mixed movement, then slow pace · peak ${mphSnippet(maxSpeedKmh)}`,
     );
   }
 
@@ -468,7 +494,7 @@ export function inferTransportMode(
     );
   }
 
-  if (effectiveAvg < 9) {
+  if (effectiveAvg < 9 && !tooFastForWalk) {
     return result(
       "walk",
       "low",

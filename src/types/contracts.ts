@@ -126,6 +126,10 @@ export interface TripSegment {
   pointTsts: number[];
   durationS?: number;
   transport?: TransportInference;
+  /** Stop the trip departed from (route labels). */
+  originStopId?: string;
+  /** Stop the trip arrived at (route labels). */
+  destStopId?: string;
 }
 
 /** Unaccounted time with no location fixes (signal loss / sharing paused). */

@@ -20,6 +20,8 @@ export const TRAVEL_MODE_ACCENT: Record<TransportMode, string> = {
   transit: "#64748b",
 };
 
+const STOP_LINK_SLACK_S = 120;
+
 export function adjacentStopsForTrip(
   trip: TripSegment,
   stops: readonly StopSegment[],
@@ -27,18 +29,57 @@ export function adjacentStopsForTrip(
   if (stops.length === 0) {
     return { prev: null, next: null };
   }
+  const byId = new Map(stops.map((s) => [s.id, s]));
+  if (trip.originStopId) {
+    const linked = byId.get(trip.originStopId);
+    if (linked) {
+      let next: StopSegment | null = null;
+      if (trip.destStopId) {
+        next = byId.get(trip.destStopId) ?? null;
+      }
+      if (!next) {
+        const sorted = [...stops].sort((a, b) => a.arriveTst - b.arriveTst);
+        for (const s of sorted) {
+          if (
+            s.arriveTst <= trip.endTst + STOP_LINK_SLACK_S &&
+            s.leaveTst >= trip.endTst - STOP_LINK_SLACK_S
+          ) {
+            next = s;
+            break;
+          }
+        }
+      }
+      return { prev: linked, next };
+    }
+  }
   const sorted = [...stops].sort((a, b) => a.arriveTst - b.arriveTst);
   let prev: StopSegment | null = null;
   for (const s of sorted) {
-    if (s.leaveTst <= trip.startTst + 120) {
+    if (s.leaveTst <= trip.startTst + STOP_LINK_SLACK_S) {
       if (!prev || s.leaveTst > prev.leaveTst) prev = s;
     }
   }
   let next: StopSegment | null = null;
-  for (const s of sorted) {
-    if (s.arriveTst >= trip.endTst - 120) {
-      next = s;
-      break;
+  if (trip.destStopId) {
+    next = byId.get(trip.destStopId) ?? null;
+  }
+  if (!next) {
+    for (const s of sorted) {
+      if (
+        s.arriveTst <= trip.endTst + STOP_LINK_SLACK_S &&
+        s.leaveTst >= trip.endTst - STOP_LINK_SLACK_S
+      ) {
+        next = s;
+        break;
+      }
+    }
+  }
+  if (!next) {
+    for (const s of sorted) {
+      if (s.arriveTst >= trip.endTst - STOP_LINK_SLACK_S) {
+        next = s;
+        break;
+      }
     }
   }
   return { prev, next };
@@ -58,11 +99,12 @@ export function resolveStopDisplayName(
 export function formatTravelRouteLabel(
   prevName: string | null,
   nextName: string | null,
+  options?: { allowDeparted?: boolean },
 ): string | null {
   if (prevName && nextName) {
     return `${prevName} → ${nextName}`;
   }
-  if (prevName) return `Departed ${prevName}`;
+  if (prevName && (options?.allowDeparted ?? true)) return `Departed ${prevName}`;
   if (nextName) return `To ${nextName}`;
   return null;
 }
@@ -80,16 +122,26 @@ function truncateCue(text: string, max = 38): string {
 }
 
 /** User-facing geographic / OSM evidence for the travel card (mobile-safe length). */
+function humanizeGeoSignal(signal: string): string {
+  if (signal === "Slow travel on walk/bike path") {
+    return "Slow pace near a walking or bike path";
+  }
+  if (signal === "Bike lane / park path") {
+    return "Near a bike lane or path";
+  }
+  return signal;
+}
+
 export function formatGeoEvidenceCue(
   transport: TransportInference,
 ): string | null {
-  const signals = transport.transit?.signals?.filter(
-    (s) => !INTERNAL_SIGNAL.test(s),
-  );
+  const signals = transport.transit?.signals
+    ?.filter((s) => !INTERNAL_SIGNAL.test(s))
+    .map(humanizeGeoSignal);
   if (signals?.length) {
     return truncateCue(signals[0]!);
   }
-  const reason = transport.reason?.trim();
+  const reason = transport.reason ? humanizeGeoSignal(transport.reason.trim()) : undefined;
   if (reason && reason !== transport.label) {
     return truncateCue(reason);
   }

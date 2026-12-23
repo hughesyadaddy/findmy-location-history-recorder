@@ -34,6 +34,20 @@ export const HOTSPOT_RADIUS_M = 60;
 /** Long gap with no fixes — above 60 min stationary heartbeat (s). */
 export const SIGNAL_GAP_S = 75 * 60;
 
+/** Never label Walking when a good-accuracy segment exceeds this (km/h). */
+export const WALK_MAX_GOOD_SEGMENT_KMH = 12;
+
+/** Drift pass: path under this counts as a stationary excursion (m). */
+export const DRIFT_MAX_PATH_M = 300;
+/** Max distance from the place for a slow (>= 300 m path) return trip to still count as drift. */
+export const DRIFT_MAX_EXCURSION_M = 500;
+
+/** Drift pass: average speed under this counts as stationary (km/h). */
+export const DRIFT_MAX_AVG_SPEED_KMH = 1;
+
+/** Drift pass: a good-accuracy segment faster than this is real movement (km/h). */
+export const DRIFT_MAX_GOOD_SEGMENT_KMH = 6;
+
 /** Douglas–Peucker tolerance for trip polylines (m). */
 export const TRIP_SIMPLIFY_TOLERANCE_M = 8;
 
