@@ -591,6 +591,16 @@ export function TrackerApp() {
         const trips = prev.trips.map((trip) => {
           const nextTransport = upgrades[trip.id];
           if (!nextTransport) return trip;
+          // Cached server results are returned again on every run. Re-applying
+          // an identical result would create a new analysis object, re-run this
+          // effect and loop forever (React error #185) whenever the applied
+          // result still qualifies for enrichment.
+          if (
+            trip.transport &&
+            JSON.stringify(trip.transport) === JSON.stringify(nextTransport)
+          ) {
+            return trip;
+          }
           changed = true;
           return { ...trip, transport: nextTransport };
         });

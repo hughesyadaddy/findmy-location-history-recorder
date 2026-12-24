@@ -79,6 +79,8 @@ export interface TripRoute {
   fixes: LngLat[];
   /** True when at least one segment was drawn along track geometry. */
   snapped: boolean;
+  /** Rail pieces coloured by matched route (empty for non-rail trips). */
+  pieces: RouteColorPiece[];
 }
 
 /** Kept recorded fixes inside the trip window, time ordered. */
@@ -92,6 +94,71 @@ export function keptTripFixes(
   return kept.map((p) => [p.lon, p.lat] as LngLat);
 }
 
+/** Slack for matching a trip to its neighbouring stops (seconds). */
+const ANCHOR_SLACK_S = 120;
+
+/**
+ * Stop the trip leaves from: the stop linked by the analysis
+ * (`originStopId`), else the stop that was in progress when the trip
+ * started, else the latest stop that ended before the trip started.
+ */
+export function departureStopForTrip(
+  trip: TripSegment,
+  stops: StopSegment[],
+): StopSegment | undefined {
+  if (trip.originStopId) {
+    const linked = stops.find((s) => s.id === trip.originStopId);
+    if (linked) return linked;
+  }
+  let containing: StopSegment | undefined;
+  for (const s of stops) {
+    if (
+      s.arriveTst <= trip.startTst + ANCHOR_SLACK_S &&
+      s.leaveTst >= trip.startTst - ANCHOR_SLACK_S &&
+      (!containing || s.arriveTst > containing.arriveTst)
+    ) {
+      containing = s;
+    }
+  }
+  if (containing) return containing;
+  let prev: StopSegment | undefined;
+  for (const s of stops) {
+    if (s.leaveTst <= trip.startTst && (!prev || s.leaveTst > prev.leaveTst)) {
+      prev = s;
+    }
+  }
+  return prev;
+}
+
+/**
+ * Stop the trip arrives at: the stop linked by the analysis (`destStopId`),
+ * else the stop in progress when the trip ended (its arrival is often a
+ * little before the trip's recorded end), else the next stop to start after
+ * the trip. Never a stop later than the trip's own destination.
+ */
+export function arrivalStopForTrip(
+  trip: TripSegment,
+  stops: StopSegment[],
+): StopSegment | undefined {
+  if (trip.destStopId) {
+    const linked = stops.find((s) => s.id === trip.destStopId);
+    if (linked) return linked;
+  }
+  const sorted = [...stops].sort((a, b) => a.arriveTst - b.arriveTst);
+  for (const s of sorted) {
+    if (
+      s.arriveTst <= trip.endTst + ANCHOR_SLACK_S &&
+      s.leaveTst >= trip.endTst - ANCHOR_SLACK_S
+    ) {
+      return s;
+    }
+  }
+  for (const s of sorted) {
+    if (s.arriveTst >= trip.endTst - ANCHOR_SLACK_S) return s;
+  }
+  return undefined;
+}
+
 export function tripFixesWithStopAnchors(
   trip: TripSegment,
   locations: RecorderLocation[],
@@ -100,24 +167,17 @@ export function tripFixesWithStopAnchors(
 ): LngLat[] {
   let coords = keptTripFixes(trip, locations);
   if (coords.length === 0) return coords;
-  const sorted = [...stops].sort((a, b) => a.arriveTst - b.arriveTst);
-  let departure: StopSegment | undefined;
-  for (const s of sorted) {
-    if (s.leaveTst <= trip.startTst && (!departure || s.leaveTst > departure.leaveTst)) {
-      departure = s;
-    }
-  }
+  const departure = departureStopForTrip(trip, stops);
   if (departure && !gapFallsBetween(gaps, departure.leaveTst, trip.startTst)) {
     const anchor: LngLat = [departure.lon, departure.lat];
     if (!same(coords[0]!, anchor)) coords = [anchor, ...coords];
   }
-  let arrival: StopSegment | undefined;
-  for (const s of sorted) {
-    if (s.arriveTst >= trip.endTst && (!arrival || s.arriveTst < arrival.arriveTst)) {
-      arrival = s;
-    }
-  }
-  if (arrival && !gapFallsBetween(gaps, trip.endTst, arrival.arriveTst)) {
+  const arrival = arrivalStopForTrip(trip, stops);
+  if (
+    arrival &&
+    !(arrival.arriveTst >= trip.endTst &&
+      gapFallsBetween(gaps, trip.endTst, arrival.arriveTst))
+  ) {
     const anchor: LngLat = [arrival.lon, arrival.lat];
     const last = coords[coords.length - 1]!;
     if (!same(last, anchor)) coords = [...coords, anchor];
@@ -313,15 +373,29 @@ function trackSlice(poly: [number, number][], from: Projection, to: Projection):
   return out;
 }
 
+interface MatchedRoute {
+  /** Polyline as [lat, lon] pairs from the transit pack. */
+  polyline: [number, number][];
+  /** GTFS route_color, "#RRGGBB", when the pack has one. */
+  color: string | null;
+  id: string;
+}
+
+function hexColor(c: string | undefined): string | null {
+  if (!c) return null;
+  const v = c.replace(/^#/, "").trim();
+  return /^[0-9a-fA-F]{6}$/.test(v) ? "#" + v.toUpperCase() : null;
+}
+
 function matchedRoutePolylines(
   trip: TripSegment,
   pack: TransitPackIndex | null | undefined,
-): [number, number][][] {
+): MatchedRoute[] {
   const t = trip.transport;
   if (!pack || !t) return [];
   const legs = t.transit?.legs ?? [];
   if (legs.length === 0) return [];
-  const out: [number, number][][] = [];
+  const out: MatchedRoute[] = [];
   if (t.mode === "subway" || t.transit?.system === "nyc-subway") {
     for (const leg of legs) {
       for (const line of leg.lines) {
@@ -329,29 +403,77 @@ function matchedRoutePolylines(
         for (const r of pack.raw.subway.routes) {
           if (r.id === line || r.id === base || r.id.replace(/X$/, "") === base) {
             if (r.id.endsWith("X")) expressPolylines.add(r.polyline);
-            if (!out.includes(r.polyline)) out.push(r.polyline);
+            if (!out.some((o) => o.polyline === r.polyline)) {
+              out.push({ polyline: r.polyline, color: hexColor(r.colorHex), id: r.id });
+            }
           }
         }
       }
     }
   } else if (t.mode === "train") {
-    for (const b of [...pack.raw.lirr.branches, ...pack.raw.mnr.branches]) {
-      out.push(b.polyline);
+    const sys = t.transit?.system;
+    const branches =
+      sys === "lirr"
+        ? pack.raw.lirr.branches
+        : sys === "metro-north"
+          ? pack.raw.mnr.branches
+          : [...pack.raw.lirr.branches, ...pack.raw.mnr.branches];
+    // The classifier names the branch it matched (e.g. "Babylon Branch");
+    // put that branch first so shared trunk track takes its colour.
+    const named = new Set(legs.flatMap((l) => l.lines ?? []));
+    const isNamed = (b: { name?: string }) =>
+      !!b.name &&
+      [...named].some(
+        (n) => n === b.name || n === b.name!.split(" ").slice(0, 2).join(" "),
+      );
+    const ordered = [...branches.filter(isNamed), ...branches.filter((b) => !isNamed(b))];
+    const namedBranches = branches.filter(isNamed);
+    for (const b of ordered) {
+      // Commuter branch shapes are simplified differently, so a fix can sit
+      // nearer another branch's shape on shared track. Colour by the branch
+      // the classifier named when the matched shape runs along it.
+      const owner =
+        !isNamed(b) && namedBranches.length > 0
+          ? namedBranches.find(
+              (nb) => runsAlong(b.polyline, nb.polyline) || runsAlong(nb.polyline, b.polyline),
+            )
+          : undefined;
+      const src = owner ?? b;
+      out.push({ polyline: b.polyline, color: hexColor(src.colorHex), id: src.id });
     }
   }
   // Express variants (FX, 7X, 6X) share the local track but run the shape in
   // the opposite direction; keep only the local shape so one trip stays on
   // one polyline.
-  const kept = out.filter((p) => p.length >= 2);
+  const kept = out.filter((p) => p.polyline.length >= 2);
   const local = kept.filter(
     (p) =>
-      !expressPolylines.has(p) ||
-      !kept.some((q) => q !== p && !expressPolylines.has(q) && sharesTrack(p, q)),
+      !expressPolylines.has(p.polyline) ||
+      !kept.some(
+        (q) =>
+          q !== p &&
+          !expressPolylines.has(q.polyline) &&
+          sharesTrack(p.polyline, q.polyline),
+      ),
   );
   return local.length ? local : kept;
 }
 
 const expressPolylines = new WeakSet<[number, number][]>();
+
+/**
+ * True when a good share of polyline `a` lies within 300 m of polyline `b`
+ * (segment distance, so differently simplified commuter shapes still match).
+ */
+function runsAlong(a: [number, number][], b: [number, number][]): boolean {
+  if (a.length < 2 || b.length < 2) return false;
+  const cumB = cumulative(b);
+  const near = a.filter((v) => {
+    const pr = projectOnPolyline([v[1], v[0]], b, cumB);
+    return pr != null && pr.distM < 300;
+  }).length;
+  return near / a.length >= 0.4;
+}
 
 function sharesTrack(a: [number, number][], b: [number, number][]): boolean {
   const near = a.filter((v) =>
@@ -368,11 +490,20 @@ interface FixCandidates {
 const CANDIDATE_TOL_M = 120;
 
 /** Snap segments between consecutive fixes onto matched track geometry. */
+/** One drawn piece of a rail trip, coloured by the route it follows. */
+export interface RouteColorPiece {
+  coordinates: LngLat[];
+  /** "#RRGGBB" from the matched route, or null when unknown. */
+  color: string | null;
+  routeId: string | null;
+}
+
 function snapFixesToTrack(
   fixes: LngLat[],
-  routes: [number, number][][],
-): { coords: LngLat[]; snapped: boolean } {
-  if (fixes.length < 2 || routes.length === 0) return { coords: [...fixes], snapped: false };
+  matched: MatchedRoute[],
+): { coords: LngLat[]; snapped: boolean; pieces: RouteColorPiece[] } {
+  const routes = matched.map((m) => m.polyline);
+  if (fixes.length < 2 || routes.length === 0) return { coords: [...fixes], snapped: false, pieces: [] };
   const cums = routes.map(cumulative);
   // Per fix: the matched route it is closest to, plus every near-equally-close
   // spot on that route (a line that loops past the same area twice).
@@ -461,6 +592,12 @@ function snapFixesToTrack(
   }
 
   const out: LngLat[] = [fixes[0]!];
+  /** Route index for the segment ending at out[k] (null = straight segment). */
+  const segRoute: (number | null)[] = [null];
+  const push = (c: LngLat, route: number | null) => {
+    out.push(c);
+    segRoute.push(route);
+  };
   let snapped = false;
   for (let i = 1; i < n; i++) {
     const fa = fixes[i - 1]!;
@@ -470,28 +607,52 @@ function snapFixesToTrack(
     const pa = A.cands[choice[i - 1]!]!;
     const pb = B.cands[choice[i]!]!;
     if (segOk[i - 1] && distM(fa, fb) >= 30) {
-      let slice: LngLat[] | null = null;
       if (A.route === B.route) {
-        slice = trackSlice(routes[A.route]!, pa, pb);
+        const slice = trackSlice(routes[A.route]!, pa, pb);
+        if (slice) {
+          // Keep the fixes themselves as vertices: fix → track → … → track → fix.
+          for (const c of slice) push(c, A.route);
+          push(fb, A.route);
+          snapped = true;
+          continue;
+        }
       } else {
         const tp = transferBetween(A.route, B.route);
         if (tp) {
-          slice = [
-            ...trackSlice(routes[A.route]!, pa, tp.pa),
-            ...trackSlice(routes[B.route]!, tp.pb, pb),
-          ];
+          const a = trackSlice(routes[A.route]!, pa, tp.pa);
+          const b = trackSlice(routes[B.route]!, tp.pb, pb);
+          for (const c of a) push(c, A.route);
+          // Transfer walk between the two lines: keep the arriving line colour.
+          for (const c of b) push(c, B.route);
+          push(fb, B.route);
+          snapped = true;
+          continue;
         }
       }
-      if (slice) {
-        // Keep the fixes themselves as vertices: fix → track → … → track → fix.
-        out.push(...slice, fb);
-        snapped = true;
-        continue;
-      }
     }
-    out.push(fb);
+    push(fb, null);
   }
-  return { coords: dedupe(out), snapped };
+  // Drop consecutive duplicates, keeping segment colours aligned.
+  const coords: LngLat[] = [out[0]!];
+  const colors: (number | null)[] = [];
+  for (let k = 1; k < out.length; k++) {
+    if (same(out[k]!, coords[coords.length - 1]!)) continue;
+    coords.push(out[k]!);
+    colors.push(segRoute[k]!);
+  }
+  const pieces: RouteColorPiece[] = [];
+  for (let k = 0; k < colors.length; k++) {
+    const ri = colors[k]!;
+    const color = ri === null ? null : matched[ri]!.color;
+    const routeId = ri === null ? null : matched[ri]!.id;
+    const lastPiece = pieces[pieces.length - 1];
+    if (lastPiece && lastPiece.color === color && lastPiece.routeId === routeId) {
+      lastPiece.coordinates.push(coords[k + 1]!);
+    } else {
+      pieces.push({ coordinates: [coords[k]!, coords[k + 1]!], color, routeId });
+    }
+  }
+  return { coords, snapped, pieces };
 }
 
 export function buildTripRoute(
@@ -502,11 +663,11 @@ export function buildTripRoute(
   pack?: TransitPackIndex | null,
 ): TripRoute {
   const fixes = dedupe(tripFixesWithStopAnchors(trip, locations, stops, gaps));
-  if (fixes.length < 2) return { coordinates: fixes, fixes, snapped: false };
+  if (fixes.length < 2) return { coordinates: fixes, fixes, snapped: false, pieces: [] };
   const routes = matchedRoutePolylines(trip, pack === undefined ? bundledTransitPack() : pack);
   if (routes.length > 0) {
     const s = snapFixesToTrack(fixes, routes);
-    if (s.snapped) return { coordinates: s.coords, fixes, snapped: true };
+    if (s.snapped) return { coordinates: s.coords, fixes, snapped: true, pieces: s.pieces };
   }
-  return { coordinates: roundCornersLightly(fixes), fixes, snapped: false };
+  return { coordinates: roundCornersLightly(fixes), fixes, snapped: false, pieces: [] };
 }

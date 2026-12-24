@@ -15,6 +15,7 @@ import {
 } from "@/lib/map/tripArrow";
 
 const LAYER_TRIPS_SELECTED_CASING = "fmt-trips-selected-casing";
+const LAYER_TRIPS_RAIL_OUTLINE = "fmt-trips-rail-outline";
 
 export type HistoryGeo = {
   hotspots: GeoJSON.FeatureCollection;
@@ -152,6 +153,20 @@ function addHistoryLayers(
         "line-color": theme === "dark" ? "#0F172A" : "#FFFFFF",
         "line-width": 7.5,
         "line-opacity": 0.92,
+      },
+      layout: { "line-cap": "round", "line-join": "round" },
+    });
+    map.addLayer({
+      id: LAYER_TRIPS_RAIL_OUTLINE,
+      type: "line",
+      source: SOURCE.trips,
+      filter: ["==", ["get", "railColor"], true],
+      paint: {
+        // Thin contrast outline so official line colours stay visible on
+        // both light and dark basemaps.
+        "line-color": theme === "dark" ? "#F8FAFC" : "#1E293B",
+        "line-width": ["+", ["coalesce", ["get", "lineWidth"], 3], 2.2],
+        "line-opacity": ["*", ["coalesce", ["get", "lineOpacity"], 0.9], 0.75],
       },
       layout: { "line-cap": "round", "line-join": "round" },
     });
@@ -308,7 +323,11 @@ function addHistoryLayers(
   }
 }
 
-export function applyHistoryPaint(map: MapLibreMap, colors: MapThemeColors): void {
+export function applyHistoryPaint(
+  map: MapLibreMap,
+  colors: MapThemeColors,
+  theme: ResolvedMapTheme = "light",
+): void {
   if (map.getLayer(LAYER.hotspotsHeatmap)) {
     map.setPaintProperty(LAYER.hotspotsHeatmap, "heatmap-intensity", [
       "interpolate",
@@ -330,6 +349,13 @@ export function applyHistoryPaint(map: MapLibreMap, colors: MapThemeColors): voi
       15,
       colors.thermalIntensity * 0.95,
     ]);
+  }
+  if (map.getLayer(LAYER_TRIPS_RAIL_OUTLINE)) {
+    map.setPaintProperty(
+      LAYER_TRIPS_RAIL_OUTLINE,
+      "line-color",
+      theme === "dark" ? "#F8FAFC" : "#1E293B",
+    );
   }
   if (map.getLayer(LAYER.tripsLine)) {
     map.setPaintProperty(LAYER.tripsLine, "line-color", [
@@ -376,7 +402,7 @@ export function syncHistoryGeoJson(
   const run = () => {
     applyBasemapTone(map, theme);
     addHistoryLayers(map, colors, theme);
-    applyHistoryPaint(map, colors);
+    applyHistoryPaint(map, colors, theme);
     const h = map.getSource(SOURCE.hotspots) as GeoJSONSource | undefined;
     const t = map.getSource(SOURCE.trips) as GeoJSONSource | undefined;
     const s = map.getSource(SOURCE.stops) as GeoJSONSource | undefined;

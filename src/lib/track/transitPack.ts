@@ -28,6 +28,9 @@ export interface CommuterStation {
 export interface CommuterBranch {
   id: string;
   name?: string;
+  /** GTFS route_color, hex without "#". */
+  colorHex?: string;
+  textColorHex?: string;
   stations: string[];
   polyline: [number, number][];
 }
