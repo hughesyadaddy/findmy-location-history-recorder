@@ -83,4 +83,77 @@ describe("places", () => {
     expect(init.credentials).toBe("include");
     expect(init.cache).toBe("no-store");
   });
+
+  it("saving a global name drops cached labels nearby for every person", async () => {
+    vi.stubEnv("NEXT_PUBLIC_USE_MOCK", "0");
+    const key = buildStopPlaceKey(stop);
+    const near = { ...stop, lat: stop.lat + 0.0008 }; // ~90 m north
+    const far = { ...stop, lat: stop.lat + 0.01 }; // ~1.1 km north
+    const resolveCalls: string[] = [];
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (String(url).includes("/overrides")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              ok: true,
+              override: { id: 1, user: "", lat: stop.lat, lon: stop.lon, radiusM: 100, name: "New Name", category: "gym", categoryLabel: "Gym", scope: "all" },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      const body = JSON.parse(String(init?.body ?? "{}")) as { user: string };
+      resolveCalls.push(body.user);
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            results: Object.fromEntries(
+              [stop, near, far].map((s) => [
+                buildStopPlaceKey(s),
+                { name: "Old", category: "place", categoryLabel: "Place", address: null, nearby: [], source: "google", confidence: "medium" },
+              ]),
+            ),
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await resolveStopPlaces("friend01", [stop, near, far]);
+    await resolveStopPlaces("friend02", [stop, near, far]);
+    expect(resolveCalls).toEqual(["friend01", "friend02"]);
+
+    await savePlaceOverride({ user: "friend01", lat: stop.lat, lon: stop.lon, radiusM: 150, name: "New Name", category: "gym", scope: "all" });
+
+    await resolveStopPlaces("friend02", [stop, near, far]);
+    // friend02's nearby labels were invalidated too, so it refetches.
+    expect(resolveCalls).toEqual(["friend01", "friend02", "friend02"]);
+    expect(key).toBeTruthy();
+  });
+
+  it("deleting an override clears the whole cache", async () => {
+    vi.stubEnv("NEXT_PUBLIC_USE_MOCK", "0");
+    let resolves = 0;
+    const fetchMock = vi.fn((url: string) => {
+      if (String(url).includes("/overrides")) {
+        return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+      }
+      resolves += 1;
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            results: { [buildStopPlaceKey(stop)]: { name: "Old", category: "place", categoryLabel: "Place", address: null, nearby: [], source: "google", confidence: "medium" } },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await resolveStopPlaces("friend01", [stop]);
+    await resolveStopPlaces("friend01", [stop]);
+    expect(resolves).toBe(1);
+    await deletePlaceOverride(1);
+    await resolveStopPlaces("friend01", [stop]);
+    expect(resolves).toBe(2);
+  });
 });

@@ -35,6 +35,7 @@ import {
   categoryLabelFor,
   deletePlaceOverride,
   patchCachedStopsWithinRadius,
+  GLOBAL_NAME_MAX_RADIUS_M,
   resolveStopPlaces,
   savePlaceOverride,
 } from "@/lib/api/places";
@@ -641,7 +642,9 @@ export function TrackerApp() {
         source: "override",
         confidence: "high",
       };
-      const radiusM = 60;
+      // stopPlaces is keyed by stop.id; patchCachedStopsWithinRadius returns stop-key keys,
+      // so map the patches back onto stop ids (otherwise the UI kept the old name until reload).
+      const radiusM = GLOBAL_NAME_MAX_RADIUS_M;
       const patches = patchCachedStopsWithinRadius(
         user,
         stop.lat,
@@ -650,15 +653,31 @@ export function TrackerApp() {
         analysis.stops,
         radiusM,
       );
-      setStopPlaces((prev) => ({ ...prev, ...patches }));
-      await savePlaceOverride({
-        user,
-        lat: stop.lat,
-        lon: stop.lon,
-        radiusM,
-        name: trimmed,
-        category,
+      setStopPlaces((prev) => {
+        const next = { ...prev };
+        for (const s of analysis.stops) {
+          const patch = patches[buildStopPlaceKey(s)];
+          if (patch) next[s.id] = patch;
+        }
+        return next;
       });
+      try {
+        await savePlaceOverride({
+          user,
+          lat: stop.lat,
+          lon: stop.lon,
+          radiusM,
+          name: trimmed,
+          category,
+          scope: "all",
+        });
+        // Re-resolve so the server's global match (and nearby labels) is what is shown.
+        const resolved = await resolveStopPlaces(user, analysis.stops);
+        setStopPlaces(mapPlacesByStopId(analysis.stops, resolved));
+      } catch {
+        const resolved = await resolveStopPlaces(user, analysis.stops);
+        setStopPlaces(mapPlacesByStopId(analysis.stops, resolved));
+      }
     },
     [analysis, selectedKey, stopPlaces],
   );

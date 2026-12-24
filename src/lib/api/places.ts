@@ -178,7 +178,7 @@ export async function savePlaceOverride(
 ): Promise<PlaceOverride> {
   if (isMockEnabled()) {
     const override = mockSavePlaceOverride(req);
-    invalidateUserCacheNear(req.user, req.lat, req.lon, req.radiusM);
+    invalidateCacheNearAllUsers(req.lat, req.lon);
     return override;
   }
 
@@ -190,7 +190,8 @@ export async function savePlaceOverride(
   });
   await assertOk(res, "save override");
   const data = (await res.json()) as SaveOverrideResponse;
-  invalidateUserCacheNear(req.user, req.lat, req.lon, req.radiusM);
+  // Names are global, so drop cached labels near this place for every person.
+  invalidateCacheNearAllUsers(req.lat, req.lon);
   return data.override;
 }
 
@@ -205,6 +206,8 @@ export async function deletePlaceOverride(id: number): Promise<void> {
     signal: AbortSignal.timeout(PLACES_TIMEOUT_MS),
   });
   await assertOk(res, "delete override");
+  // The deleted override's location is unknown here; names are global, so clear everything.
+  memoryCache.clear();
 }
 
 export async function fetchPersonAnchors(user: string): Promise<PersonAnchors> {
@@ -223,16 +226,15 @@ export async function fetchPlacesHealth(): Promise<HealthResponse> {
   return apiFetchJson<HealthResponse>("/places-api/v1/health");
 }
 
-function invalidateUserCacheNear(
-  user: string,
-  lat: number,
-  lon: number,
-  radiusM: number,
-): void {
+/** Largest vicinity a global name can match (server clamps to 150 m). */
+export const GLOBAL_NAME_MAX_RADIUS_M = 150;
+
+/** Drop cached labels near a point for every person (place names are global). */
+function invalidateCacheNearAllUsers(lat: number, lon: number, radiusM = GLOBAL_NAME_MAX_RADIUS_M): void {
   for (const key of memoryCache.keys()) {
-    if (!key.startsWith(`${user}\x01`)) continue;
-    const stopKey = key.slice(user.length + 1);
-    const pos = parseLatLonFromStopKey(stopKey);
+    const sep = key.indexOf("\x01");
+    if (sep < 0) continue;
+    const pos = parseLatLonFromStopKey(key.slice(sep + 1));
     if (!pos) continue;
     if (haversineMeters(lat, lon, pos.lat, pos.lon) <= radiusM) {
       memoryCache.delete(key);

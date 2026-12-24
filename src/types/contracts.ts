@@ -229,6 +229,8 @@ export interface PlaceOverrideRequest {
   radiusM: number;
   name: string;
   category: PlaceCategory;
+  /** "all" = global place name (default on the server); Home/Work labels stay per person. */
+  scope?: "person" | "all";
 }
 
 export interface PlaceOverride {
