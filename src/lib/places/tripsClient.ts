@@ -2,6 +2,7 @@ import { WALK_MAX_GOOD_SEGMENT_KMH } from "@/lib/track/constants";
 import { apiFetch, assertOk } from "@/lib/api/client";
 import { isMockEnabled } from "@/lib/config";
 import { collectTripPoints } from "@/lib/track/transportMode";
+import { guardSparseBikeServer } from "@/lib/track/sparseBikeGuard";
 import { isInsideTransitPack, type TransitPackIndex } from "@/lib/track/transitPack";
 import type {
   RecorderLocation,
@@ -216,8 +217,16 @@ async function classifyBatch(
     if (!raw || isDegradedServerClassifyResult(raw)) continue;
     const merged = serverToTransport(trip.transport, raw);
     if (!merged) continue;
-    memoryCache.set(trip.id, merged);
-    out[trip.id] = merged;
+    // Sparse-jump trips cannot support a server "Cycling" label.
+    const guarded = guardSparseBikeServer(
+      merged,
+      trip.transport,
+      collectTripPoints(trip, locations),
+      pack,
+    );
+    const finalTransport = guarded ?? merged;
+    memoryCache.set(trip.id, finalTransport);
+    out[trip.id] = finalTransport;
   }
   return out;
 }

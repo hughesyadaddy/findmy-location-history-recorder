@@ -74,6 +74,8 @@ import { enrichTripsWithGeoTransport } from "./geoClassifier";
 import { analyzeTrack as analyzeTrackBase } from "./hotspots";
 import type { SegmentOptions } from "./segment";
 import type { TransitPackIndex } from "./transitPack";
+import { collectTripPoints } from "./transportMode";
+import { guardSparseBikeLocal } from "./sparseBikeGuard";
 
 export interface AnalyzeTrackOptions extends SegmentOptions {
   transitPack?: TransitPackIndex;
@@ -90,8 +92,22 @@ export function analyzeTrack(
     thirtyDayLocations,
     segmentOptions,
   );
-  if (!transitPack) return analysis;
   const filtered = [...activeLocations].sort((a, b) => a.tst - b.tst);
+  if (!transitPack) {
+    return {
+      ...analysis,
+      trips: analysis.trips.map((trip) =>
+        guardSparseBikeLocal(
+          trip,
+          collectTripPoints(trip, filtered),
+          analysis.gaps.filter(
+            (g) => g.startTst >= trip.startTst && g.endTst <= trip.endTst,
+          ),
+          null,
+        ),
+      ),
+    };
+  }
   return {
     ...analysis,
     trips: enrichTripsWithGeoTransport(

@@ -16,6 +16,7 @@ import {
   type CommuterBranch,
   type TransitPackIndex,
 } from "./transitPack";
+import { guardSparseBikeLocal } from "./sparseBikeGuard";
 import {
   inferTransportMode,
   type InferTransportModeOptions,
@@ -281,6 +282,6 @@ export function enrichTripsWithGeoTransport(
       (g) => g.startTst >= trip.startTst && g.endTst <= trip.endTst,
     );
     const transport = classifyTripGeo({ trip, points, gaps: tripGaps, pack });
-    return { ...trip, transport };
+    return guardSparseBikeLocal({ ...trip, transport }, points, tripGaps, pack);
   });
 }

@@ -156,9 +156,8 @@ describe("buildTripsGeoJson", () => {
     expect(line.properties?.lineColor).toBe(C2_SKY);
     expect(line.properties?.selected).toBe(true);
     expect(TRIP_LINE_COLOR).toBe("#38BDF8");
-    expect(fc.features[0]!.geometry.coordinates.length).toBeGreaterThan(
-      locations.length,
-    );
+    // Straight segments through the recorded fixes: no interpolated curve.
+    expect(fc.features[0]!.geometry.coordinates.length).toBe(locations.length);
     expect(fc.features[0]!.properties?.lineOpacity).toBe(0.95);
   });
 
@@ -503,7 +502,10 @@ describe("buildGapsGeoJson", () => {
     ];
     const fc = buildGapsGeoJson(gaps, null, "#64748B");
     expect(fc.features[0]?.properties?.gapLabel).toBe("Find My off · 42m");
-    expect(fc.features[0]!.geometry.coordinates.length).toBeGreaterThan(2);
+    expect(fc.features[0]!.geometry.coordinates).toEqual([
+      [-122.34, 47.6],
+      [-122.33, 47.605],
+    ]);
   });
 });
 
