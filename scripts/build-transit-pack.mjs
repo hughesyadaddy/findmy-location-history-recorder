@@ -409,6 +409,8 @@ function buildCommuterRail(gtfsDir, prefix) {
     branches.push({
       id: `${prefix}-${r.route_id}`,
       name: r.route_long_name || r.route_short_name || r.route_id,
+      colorHex: (r.route_color || "").replace(/^#/, "").toUpperCase(),
+      textColorHex: (r.route_text_color || "").replace(/^#/, "").toUpperCase(),
       stations: deduped,
       polyline: simplifyPolylineLatLon(polylinePts, 80),
     });

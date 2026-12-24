@@ -163,18 +163,42 @@ export function buildTripsGeoJson(
     const lineColor = selected
       ? tripModeLineColor(trip.transport, C2_SKY)
       : C2_SKY;
+    const base = {
+      id: trip.id,
+      selected,
+      recencyRank,
+      lineOpacity,
+      lineWidth,
+      distanceM: trip.distanceM,
+      durationS: Math.max(0, trip.endTst - trip.startTst),
+      snapped: route.snapped,
+    };
+    const colored = route.snapped
+      ? route.pieces.filter((pc) => pc.coordinates.length >= 2)
+      : [];
+    if (colored.some((pc) => pc.color)) {
+      // Rail trip: one feature per run of the same matched route, each in
+      // that route's official GTFS colour (selected or not).
+      for (const pc of colored) {
+        features.push({
+          type: "Feature",
+          properties: {
+            ...base,
+            lineColor: pc.color ?? lineColor,
+            railColor: pc.color != null,
+            routeId: pc.routeId,
+          },
+          geometry: { type: "LineString", coordinates: pc.coordinates },
+        });
+      }
+      continue;
+    }
     features.push({
       type: "Feature",
       properties: {
-        id: trip.id,
-        selected,
-        recencyRank,
-        lineOpacity,
-        lineWidth,
-        distanceM: trip.distanceM,
-        durationS: Math.max(0, trip.endTst - trip.startTst),
+        ...base,
         lineColor,
-        snapped: route.snapped,
+        railColor: false,
       },
       geometry: {
         type: "LineString",
