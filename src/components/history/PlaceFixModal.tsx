@@ -13,8 +13,6 @@ import type {
 
 const OVERRIDE_RADIUS_M = 60;
 
-type OverrideScope = "person" | "all";
-
 export type PlaceFixModalExtras = PlaceFixModalProps & {
   /** OwnTracks username for person-scoped overrides. */
   user: string;
@@ -40,7 +38,6 @@ function PlaceFixModalPanel({
 }: PlaceFixModalExtras) {
   const [customName, setCustomName] = useState(initial?.name ?? "");
   const [category, setCategory] = useState<PlaceCategory>(initial?.category ?? "place");
-  const [scope, setScope] = useState<OverrideScope>("person");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -61,12 +58,15 @@ function PlaceFixModalPanel({
   const overrideId = initial?.overrideId ?? null;
 
   const buildRequest = (name: string, cat: PlaceCategory): PlaceOverrideRequest => ({
-    user: scope === "all" ? "*" : user,
+    // Always send the real person: the server keeps Home/Work labels private to them and
+    // makes every other name global. (Sending "*" for Everyone used to fail with 400.)
+    user,
     lat: stop.lat,
     lon: stop.lon,
     radiusM: OVERRIDE_RADIUS_M,
     name,
     category: cat,
+    scope: "all",
   });
 
   const run = async (req: PlaceOverrideRequest) => {
@@ -190,31 +190,9 @@ function PlaceFixModalPanel({
             </select>
           </div>
 
-          <fieldset className="mt-4">
-            <legend className="text-xs font-semibold uppercase tracking-wide text-[var(--c2-muted)]">
-              Override scope
-            </legend>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <label className="inline-flex items-center gap-2 text-sm text-[var(--c2-lead)]">
-                <input
-                  type="radio"
-                  name="override-scope"
-                  checked={scope === "person"}
-                  onChange={() => setScope("person")}
-                />
-                {user ? `Person (${user})` : "This person"}
-              </label>
-              <label className="inline-flex items-center gap-2 text-sm text-[var(--c2-lead)]">
-                <input
-                  type="radio"
-                  name="override-scope"
-                  checked={scope === "all"}
-                  onChange={() => setScope("all")}
-                />
-                Everyone
-              </label>
-            </div>
-          </fieldset>
+          <p className="mt-4 text-xs text-[var(--c2-muted)]" data-place-fix-global-note>
+            Saved names apply to everyone&apos;s stops at this place. Home and Work stay personal.
+          </p>
 
           {error ? <p className="mt-3 text-sm text-[var(--c2-amber)]">{error}</p> : null}
         </div>
