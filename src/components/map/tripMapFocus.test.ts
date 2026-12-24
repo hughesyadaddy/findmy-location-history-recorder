@@ -4,7 +4,6 @@ import {
   boundsForTripFocus,
   coordinatesForTripFocus,
   maxZoomForTripDistance,
-  smoothedCoordinatesForTripFocus,
 } from "./tripMapFocus";
 
 const trip: TripSegment = {
@@ -36,16 +35,17 @@ function loc(
 
 describe("coordinatesForTripFocus", () => {
   it("uses location breadcrumbs inside the trip window", () => {
+    // ~1 minute apart at city speeds (faster jumps are filtered as teleports).
     const locations = [
-      loc(50, -122.5, 37.7),
+      loc(50, -122.41, 37.705),
       loc(120, -122.4, 37.71),
-      loc(180, -122.3, 37.72),
-      loc(250, -122.2, 37.73),
+      loc(180, -122.39, 37.715),
+      loc(250, -122.38, 37.72),
     ];
     const coords = coordinatesForTripFocus(trip, locations, [], []);
     expect(coords).toEqual([
       [-122.4, 37.71],
-      [-122.3, 37.72],
+      [-122.39, 37.715],
     ]);
   });
 });
@@ -54,12 +54,12 @@ describe("boundsForTripFocus", () => {
   it("returns southwest/northeast bounds for a trip path", () => {
     const locations = [
       loc(120, -122.4, 37.71),
-      loc(180, -122.2, 37.75),
+      loc(190, -122.38, 37.72),
     ];
     const bounds = boundsForTripFocus(trip, locations, [], []);
     expect(bounds).toEqual([
       [-122.4, 37.71],
-      [-122.2, 37.75],
+      [-122.38, 37.72],
     ]);
   });
 
@@ -76,30 +76,23 @@ describe("boundsForTripFocus", () => {
     expect(north - south).toBeGreaterThan(0);
   });
 
-  it("includes curved arc latitude in bounds for two-point trips", () => {
+  it("does not extend bounds beyond the recorded fixes of a two-point trip", () => {
     const locations = [
       loc(120, -122.4, 37.71),
-      loc(180, -122.2, 37.71),
+      loc(190, -122.38, 37.71),
     ];
-    const rawBounds = boundsForTripFocus(
+    const bounds = boundsForTripFocus(
       { ...trip, distanceM: 50 },
       locations,
       [],
       [],
     );
-    const chordOnlySouth = 37.71;
-    const smoothed = smoothedCoordinatesForTripFocus(
-      trip,
-      locations,
-      [],
-      [],
-    );
-    expect(smoothed.length).toBeGreaterThan(2);
-    const maxLat = Math.max(...smoothed.map((c) => c[1]));
-    expect(maxLat).not.toBe(chordOnlySouth);
-    const [[, south], [, north]] = rawBounds!;
-    expect(north).toBeGreaterThan(chordOnlySouth);
-    expect(north - south).toBeGreaterThan(0.0005);
+    expect(bounds).not.toBeNull();
+    const [[west, south], [east, north]] = bounds!;
+    expect(west).toBe(-122.4);
+    expect(east).toBe(-122.38);
+    expect(south).toBe(37.71);
+    expect(north).toBe(37.71);
   });
 });
 
