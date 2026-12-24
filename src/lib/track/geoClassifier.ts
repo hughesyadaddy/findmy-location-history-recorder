@@ -7,9 +7,11 @@ import type {
   TripSegment,
 } from "@/types/contracts";
 import { haversineMeters, pathLengthM } from "@/lib/geo/distance";
+import { classifyNycTripRules } from "./nycModeRules";
 import { matchSubwayTrip } from "./subwayMatcher";
 import {
   distanceToPolylineM,
+  isInsideNycMetro,
   isInsideTransitPack,
   nearestCitibikeDocks,
   nearestCommuterStations,
@@ -25,6 +27,16 @@ import {
 type GeoTransportOverlay = Partial<TransportInference> &
   Pick<TransportInference, "mode">;
 
+const GEO_LABEL_BY_MODE: Record<TransportInference["mode"], string> = {
+  walk: "Walking",
+  bike: "Cycling",
+  car: "Driving",
+  subway: "Subway",
+  train: "Train",
+  plane: "Flight",
+  transit: "Transit",
+};
+
 function withGeoOverlay(
   trip: TripSegment,
   points: RecorderLocation[],
@@ -33,11 +45,14 @@ function withGeoOverlay(
 ): TransportInference {
   const durationS = trip.durationS ?? Math.max(1, trip.endTst - trip.startTst);
   const base = inferTransportMode({ ...trip, durationS }, points, kinematicOptions);
+  const label =
+    overlay.label ??
+    (overlay.mode !== base.mode ? GEO_LABEL_BY_MODE[overlay.mode] : base.label);
   return {
     ...base,
     ...overlay,
     source: overlay.source ?? "geo-local",
-    label: overlay.label ?? base.label,
+    label,
     reason: overlay.reason ?? base.reason,
   };
 }
@@ -235,6 +250,21 @@ export function classifyTripGeo(input: TripGeoInput): TransportInference {
       return withGeoOverlay(tripWithDuration, points, flight, kinOpts);
     }
 
+    const insideNycMetro =
+      isInsideNycMetro(points[0]!.lat, points[0]!.lon) ||
+      isInsideNycMetro(points.at(-1)!.lat, points.at(-1)!.lon);
+    if (insideNycMetro) {
+      const nycRule = classifyNycTripRules({
+        trip: tripWithDuration,
+        points,
+        gaps,
+        pack,
+      });
+      if (nycRule) {
+        return withGeoOverlay(tripWithDuration, points, nycRule, kinOpts);
+      }
+    }
+
     const subway = matchSubwayTrip(pack, { points, gaps });
     if (subway) {
       const lines = subway.transit?.legs.flatMap((l) => l.lines) ?? [];
@@ -243,6 +273,7 @@ export function classifyTripGeo(input: TripGeoInput): TransportInference {
         points,
         {
           ...subway,
+          label: "Subway",
           reason:
             lines.length > 0
               ? `NYC Subway · ${[...new Set(lines)].join("/")}`

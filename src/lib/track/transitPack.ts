@@ -32,6 +32,11 @@ export interface CommuterBranch {
   polyline: [number, number][];
 }
 
+export interface BusRouteMeta {
+  id: string;
+  polyline: [number, number][];
+}
+
 export interface PackAirport {
   code: string;
   name: string;
@@ -50,6 +55,7 @@ export interface NycTransitPackJson {
   };
   lirr: { stations: CommuterStation[]; branches: CommuterBranch[] };
   mnr: { stations: CommuterStation[]; branches: CommuterBranch[] };
+  bus?: { routes: BusRouteMeta[] };
   citibike: [number, number][];
   airports: PackAirport[];
 }
@@ -81,6 +87,8 @@ export interface TransitPackIndex {
   lirrGrid: Map<string, CommuterStation[]>;
   mnrById: Map<string, CommuterStation>;
   mnrGrid: Map<string, CommuterStation[]>;
+  busRoutes: BusRouteMeta[];
+  busGrid: Map<string, BusRouteMeta[]>;
   citibikeGrid: Map<string, [number, number][]>;
   citibike: [number, number][];
   airports: PackAirport[];
@@ -115,10 +123,17 @@ export function buildTransitPackIndex(pack: NycTransitPackJson): TransitPackInde
     lirrGrid: indexPoints(pack.lirr.stations),
     mnrById,
     mnrGrid: indexPoints(pack.mnr.stations),
+    busRoutes: pack.bus?.routes ?? [],
+    busGrid: buildBusGrid(pack.bus?.routes ?? []),
     citibikeGrid: buildCitibikeGrid(pack.citibike),
     citibike: pack.citibike,
     airports: pack.airports,
   };
+}
+
+/** Tight NYC metro transit bounding box (5 boroughs + LIRR + Metro-North). */
+export function isInsideNycMetro(lat: number, lon: number): boolean {
+  return lat >= 40.45 && lat <= 41.35 && lon >= -74.3 && lon <= -73.0;
 }
 
 export function isInsideTransitPack(
@@ -287,17 +302,6 @@ function toRad(deg: number): number {
   return (deg * Math.PI) / 180;
 }
 
-function bearingRad(latA: number, lonA: number, latB: number, lonB: number) {
-  const φ1 = toRad(latA);
-  const φ2 = toRad(latB);
-  const Δλ = toRad(lonB - lonA);
-  const y = Math.sin(Δλ) * Math.cos(φ2);
-  const x =
-    Math.cos(φ1) * Math.sin(φ2) -
-    Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δλ);
-  return Math.atan2(y, x);
-}
-
 function pointToSegmentM(
   lat: number,
   lon: number,
@@ -306,16 +310,21 @@ function pointToSegmentM(
   latB: number,
   lonB: number,
 ): number {
-  const ab = haversineMeters(latA, lonA, latB, lonB);
-  if (ab < 1) return haversineMeters(lat, lon, latA, lonA);
-  const θ13 = bearingRad(latA, lonA, lat, lon);
-  const θ12 = bearingRad(latA, lonA, latB, lonB);
-  const d13 = haversineMeters(latA, lonA, lat, lon);
-  return (
-    Math.abs(
-      Math.asin(Math.sin(d13 / EARTH_RADIUS_M) * Math.sin(θ13 - θ12)),
-    ) * EARTH_RADIUS_M
-  );
+  const cosLat = Math.cos(toRad((latA + latB) / 2));
+  const mPerDegLat = (Math.PI / 180) * EARTH_RADIUS_M;
+  const mPerDegLon = mPerDegLat * cosLat;
+  const ax = lonA * mPerDegLon;
+  const ay = latA * mPerDegLat;
+  const bx = lonB * mPerDegLon;
+  const by = latB * mPerDegLat;
+  const px = lon * mPerDegLon;
+  const py = lat * mPerDegLat;
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
 export function minDistanceToSubwayTracksM(
@@ -337,6 +346,64 @@ export function parseTransitPackJson(data: unknown): TransitPackIndex {
     throw new Error("Invalid NYC transit pack JSON");
   }
   return buildTransitPackIndex(pack);
+}
+
+
+function buildBusGrid(routes: BusRouteMeta[]): Map<string, BusRouteMeta[]> {
+  const grid = new Map<string, BusRouteMeta[]>();
+  for (const route of routes) {
+    const cells = new Set<string>();
+    for (let i = 0; i < route.polyline.length; i++) {
+      const [lat, lon] = route.polyline[i]!;
+      cells.add(cellKey(lat, lon));
+      if (i > 0) {
+        const [pLat, pLon] = route.polyline[i - 1]!;
+        const minCy = Math.floor(Math.min(lat, pLat) / GRID_DEG);
+        const maxCy = Math.floor(Math.max(lat, pLat) / GRID_DEG);
+        const minCx = Math.floor(Math.min(lon, pLon) / GRID_DEG);
+        const maxCx = Math.floor(Math.max(lon, pLon) / GRID_DEG);
+        for (let cy = minCy; cy <= maxCy; cy++) {
+          for (let cx = minCx; cx <= maxCx; cx++) {
+            cells.add(`${cy}:${cx}`);
+          }
+        }
+      }
+    }
+    for (const key of cells) {
+      const bucket = grid.get(key) ?? [];
+      bucket.push(route);
+      grid.set(key, bucket);
+    }
+  }
+  return grid;
+}
+
+/** Return MTA bus routes whose spatial cells overlap both endpoints. */
+export function candidateBusRoutes(
+  startLat: number,
+  startLon: number,
+  endLat: number,
+  endLon: number,
+  pack: TransitPackIndex,
+  maxRadiusM = 300,
+): BusRouteMeta[] {
+  if (!pack.busRoutes.length) return [];
+  const startRoutes = new Set<BusRouteMeta>();
+  for (const key of neighboringCellKeys(startLat, startLon, maxRadiusM)) {
+    const bucket = pack.busGrid.get(key);
+    if (!bucket) continue;
+    for (const r of bucket) startRoutes.add(r);
+  }
+  if (!startRoutes.size) return [];
+  const both = new Set<BusRouteMeta>();
+  for (const key of neighboringCellKeys(endLat, endLon, maxRadiusM)) {
+    const bucket = pack.busGrid.get(key);
+    if (!bucket) continue;
+    for (const r of bucket) {
+      if (startRoutes.has(r)) both.add(r);
+    }
+  }
+  return [...both];
 }
 
 function buildCitibikeGrid(
