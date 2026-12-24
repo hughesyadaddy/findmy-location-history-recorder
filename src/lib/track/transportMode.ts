@@ -386,11 +386,19 @@ export function inferTransportMode(
     effectiveAvg < 9 &&
     maxSpeedKmh > WALK_MAX_GOOD_SEGMENT_KMH
   ) {
+    if (maxSpeedKmh >= 25) {
+      return result(
+        "car",
+        "low",
+        metrics,
+        `Mixed road movement · peak ${mphSnippet(maxSpeedKmh)}`,
+      );
+    }
     return result(
-      "bike",
+      "transit",
       "low",
       metrics,
-      `Mixed movement, then slow pace · peak ${mphSnippet(maxSpeedKmh)}`,
+      `Mixed urban movement · peak ${mphSnippet(maxSpeedKmh)}`,
     );
   }
 

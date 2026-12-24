@@ -64,6 +64,22 @@ export {
 } from "./transitPack";
 export { matchSubwayTrip, type SubwayMatchInput } from "./subwayMatcher";
 export {
+  classifyNycTripRules,
+  extractDominantMotorizedLeg,
+  matchBusLeg,
+  splitTripIntoLegs,
+  NYC_BUS_MAX_ACCEL_MPS2,
+  NYC_BUS_MAX_SPEED_KMH,
+  NYC_UNDERGROUND_GAP_MIN_M,
+  NYC_UNDERGROUND_GAP_MIN_S,
+  NYC_WALK_AVG_SPEED_KMH,
+  NYC_WALK_MAX_SPEED_KMH,
+  NYC_WALK_MIN_DURATION_S,
+  type LegKind,
+  type NycRuleInput,
+  type TripLeg,
+} from "./nycModeRules";
+export {
   classifyTripGeo,
   enrichTripsWithGeoTransport,
   type TripGeoInput,

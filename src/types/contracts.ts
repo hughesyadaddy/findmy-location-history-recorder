@@ -95,6 +95,7 @@ export interface TransitDetails {
     | "lirr"
     | "metro-north"
     | "osm-rail"
+    | "nyc-bus"
     | "citibike";
   legs: SubwayLeg[];
   transfers: string[];
@@ -111,7 +112,7 @@ export interface TransportInference {
   maxSpeedKmh: number;
   /** Short plain-English explanation for the timeline UI. */
   reason: string;
-  subtype?: "citibike" | "ebike" | "subway" | "commuter_rail" | "regional_rail";
+  subtype?: "citibike" | "ebike" | "subway" | "bus" | "commuter_rail" | "regional_rail";
   transit?: TransitDetails;
   source?: "kinematic" | "geo-local" | "geo-server";
 }

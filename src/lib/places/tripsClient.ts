@@ -1,4 +1,4 @@
-import { WALK_MAX_GOOD_SEGMENT_KMH } from "@/lib/track/constants";
+import { NYC_WALK_MAX_SPEED_KMH } from "@/lib/track/nycModeRules";
 import { apiFetch, assertOk } from "@/lib/api/client";
 import { isMockEnabled } from "@/lib/config";
 import { collectTripPoints } from "@/lib/track/transportMode";
@@ -57,7 +57,7 @@ function tripMidpointInsidePack(
 /** Verified Layer-1 geo-local match that must not be sent for server re-classification. */
 export function hasVerifiedGeoLocalTransport(t: TransportInference): boolean {
   if (t.source !== "geo-local") return false;
-  if (t.subtype === "citibike") return true;
+  if (t.subtype === "citibike" || t.subtype === "bus") return true;
   if (t.mode === "plane") return true;
   const legCount = t.transit?.legs?.length ?? 0;
   if (legCount > 0 && (t.mode === "subway" || t.mode === "train" || t.mode === "transit")) {
@@ -97,11 +97,11 @@ function serverProvesNonSubway(raw: ServerClassifyResult): boolean {
   );
 }
 
-function localFastSegmentRulesOutWalk(existing: TransportInference | undefined): boolean {
-  if (!existing) return false;
-  // The local classifier already turns fast-segment legs into Driving/Cycling, so
-  // the guard must not depend on the local mode still being "walk".
-  return existing.maxSpeedKmh > WALK_MAX_GOOD_SEGMENT_KMH;
+function localMotorizedLegRulesOutWalk(existing: TransportInference | undefined): boolean {
+  if (!existing || existing.mode === "walk") return false;
+  // Gong et al. walk leg max speed is 10 km/h; when local leg analysis already
+  // identified a motorized leg above walk speed, do not let server downgrade to walk.
+  return existing.maxSpeedKmh > NYC_WALK_MAX_SPEED_KMH;
 }
 
 function shouldApplyServerOverLocal(
@@ -111,7 +111,7 @@ function shouldApplyServerOverLocal(
   if (isDegradedServerClassifyResult(raw)) return false;
   if (
     raw.mode === "walk" &&
-    localFastSegmentRulesOutWalk(existing)
+    localMotorizedLegRulesOutWalk(existing)
   ) {
     return false;
   }

@@ -26,6 +26,15 @@ const FEEDS = {
   lirr: "https://rrgtfsfeeds.s3.amazonaws.com/gtfslirr.zip",
   mnr: "https://rrgtfsfeeds.s3.amazonaws.com/gtfsmnr.zip",
 };
+const BUS_FEEDS = {
+  manhattan: "http://web.mta.info/developers/data/nyct/bus/google_transit_manhattan.zip",
+  brooklyn: "http://web.mta.info/developers/data/nyct/bus/google_transit_brooklyn.zip",
+  queens: "http://web.mta.info/developers/data/nyct/bus/google_transit_queens.zip",
+  bronx: "http://web.mta.info/developers/data/nyct/bus/google_transit_bronx.zip",
+  staten_island: "http://web.mta.info/developers/data/nyct/bus/google_transit_staten_island.zip",
+  busco: "http://web.mta.info/developers/data/busco/google_transit.zip",
+};
+
 const CITIBIKE_URL =
   "https://gbfs.citibikenyc.com/gbfs/en/station_information.json";
 
@@ -408,6 +417,69 @@ function buildCommuterRail(gtfsDir, prefix) {
   return { stations, branches };
 }
 
+function round4(n) {
+  return Math.round(n * 1e4) / 1e4;
+}
+
+function buildBusRoutes(gtfsDirs) {
+  const byId = new Map();
+  for (const gtfsDir of gtfsDirs) {
+    const routes = readGtfsCsv(gtfsDir, "routes.txt");
+    const trips = readGtfsCsv(gtfsDir, "trips.txt");
+    const shapes = readGtfsCsv(gtfsDir, "shapes.txt");
+
+    const shapesById = new Map();
+    for (const s of shapes) {
+      let arr = shapesById.get(s.shape_id);
+      if (!arr) {
+        arr = [];
+        shapesById.set(s.shape_id, arr);
+      }
+      arr.push({
+        seq: Number(s.shape_pt_sequence),
+        lat: Number(s.shape_pt_lat),
+        lon: Number(s.shape_pt_lon),
+      });
+    }
+
+    const routeShapes = new Map();
+    for (const t of trips) {
+      if (!t.shape_id) continue;
+      let set = routeShapes.get(t.route_id);
+      if (!set) {
+        set = new Set();
+        routeShapes.set(t.route_id, set);
+      }
+      set.add(t.shape_id);
+    }
+
+    for (const r of routes) {
+      const id = (r.route_short_name || r.route_id || "").trim();
+      if (!id) continue;
+      const sids = routeShapes.get(r.route_id);
+      if (!sids) continue;
+      let best = null;
+      for (const sid of sids) {
+        const pts = shapesById.get(sid);
+        if (pts && (!best || pts.length > best.length)) best = pts;
+      }
+      if (!best || best.length < 2) continue;
+      best.sort((a, b) => a.seq - b.seq);
+      const simplified = douglasPeucker(best, 100).map((p) => [
+        round4(p.lat),
+        round4(p.lon),
+      ]);
+      const prev = byId.get(id);
+      if (!prev || simplified.length > prev.polyline.length) {
+        byId.set(id, { id, polyline: simplified });
+      }
+    }
+  }
+  return {
+    routes: [...byId.values()].sort((a, b) => a.id.localeCompare(b.id)),
+  };
+}
+
 async function fetchCitibike() {
   const res = await fetch(CITIBIKE_URL);
   if (!res.ok) throw new Error(`Citi Bike GBFS: ${res.status}`);
@@ -466,6 +538,21 @@ async function main() {
     console.log("Building commuter rail…");
     const lirr = buildCommuterRail(lirrDir, "lirr");
     const mnr = buildCommuterRail(mnrDir, "mnr");
+    console.log("Downloading MTA bus feeds…");
+    const busEntries = Object.entries(BUS_FEEDS);
+    const busDirs = [];
+    await Promise.all(
+      busEntries.map(async ([name, url]) => {
+        const zip = join(work, `bus_${name}.zip`);
+        const dir = join(work, `bus_${name}`);
+        await download(url, zip);
+        unzip(zip, dir);
+        busDirs.push(dir);
+      }),
+    );
+    console.log("Building MTA bus routes…");
+    const bus = buildBusRoutes(busDirs);
+
     console.log("Fetching Citi Bike…");
     const citibike = await fetchCitibike();
 
@@ -475,6 +562,7 @@ async function main() {
       subway,
       lirr,
       mnr,
+      bus,
       citibike,
       airports: AIRPORTS.map((a) => ({
         ...a,

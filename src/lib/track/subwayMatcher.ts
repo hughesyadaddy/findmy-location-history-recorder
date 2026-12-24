@@ -17,6 +17,11 @@ import {
 } from "./transitPack";
 
 const STATION_RADIUS_M = 600;
+const RELAXED_STATION_RADIUS_M = 1200;
+const ON_TRACK_VERIFY_M = 250;
+const RELAXED_CORRIDOR_M = 300;
+const UNDERGROUND_GAP_MIN_S = 360;
+const UNDERGROUND_GAP_MIN_M = 500;
 const MIN_COMPLEX_SEPARATION_M = 450;
 const MAX_OFF_TRACK_M = 400;
 const CLEAN_ACC_M = 65;
@@ -27,6 +32,8 @@ const MIN_BLACKOUT_S = 180;
 export interface SubwayMatchInput {
   points: RecorderLocation[];
   gaps?: GapSegment[];
+  /** Allow ends up to 1200 m from stations when points sit solidly on the route GTFS shape. */
+  allowRelaxedEnds?: boolean;
 }
 
 function normalizeLineId(routeId: string): string {
@@ -301,6 +308,24 @@ function gapBlackoutBonus(
       bonus += 80;
     }
   }
+  // Rescaled Gong et al. underground gap rule (360 s & 500 m for ~3–5 min Find My fixes).
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!;
+    const b = points[i]!;
+    const dt = b.tst - a.tst;
+    const d = haversineMeters(a.lat, a.lon, b.lat, b.lon);
+    if (dt >= UNDERGROUND_GAP_MIN_S && d >= UNDERGROUND_GAP_MIN_M) {
+      const midLat = (a.lat + b.lat) / 2;
+      const midLon = (a.lon + b.lon) / 2;
+      if (
+        minDistanceToSubwayTracksM(a.lat, a.lon, pack) <= 350 &&
+        minDistanceToSubwayTracksM(b.lat, b.lon, pack) <= 350 &&
+        minDistanceToSubwayTracksM(midLat, midLon, pack) <= 450
+      ) {
+        bonus += 80;
+      }
+    }
+  }
   if (points.length >= 2) {
     const durationS = points.at(-1)!.tst - points[0]!.tst;
     if (durationS >= MIN_BLACKOUT_S) {
@@ -339,11 +364,33 @@ function passesHardGate(
   return true;
 }
 
+/** Hard invariant: never call a trip Subway unless its dots sit on subway track. */
+function passesOnTrackVerification(
+  pack: TransitPackIndex,
+  points: RecorderLocation[],
+  relaxed: boolean,
+): boolean {
+  if (points.length < 2) return false;
+  const allOn250 = points.filter(
+    (p) => minDistanceToSubwayTracksM(p.lat, p.lon, pack) <= ON_TRACK_VERIFY_M,
+  ).length;
+  if (allOn250 < 2 || allOn250 / points.length < 0.5) return false;
+  const clean = points.filter((p) => (p.acc ?? 99) <= CLEAN_ACC_M);
+  const sample = clean.length >= 2 ? clean : points;
+  if (relaxed) {
+    const onTrack300 = sample.filter(
+      (p) => minDistanceToSubwayTracksM(p.lat, p.lon, pack) <= RELAXED_CORRIDOR_M,
+    ).length;
+    return onTrack300 / sample.length >= 0.65;
+  }
+  return true;
+}
+
 export function matchSubwayTrip(
   pack: TransitPackIndex,
   input: SubwayMatchInput,
-): Pick<TransportInference, "mode" | "subtype" | "confidence" | "transit"> | null {
-  const { points, gaps } = input;
+): Pick<TransportInference, "mode" | "label" | "subtype" | "confidence" | "transit"> | null {
+  const { points, gaps, allowRelaxedEnds } = input;
   if (points.length < 2) return null;
 
   const start = points[0]!;
@@ -355,21 +402,40 @@ export function matchSubwayTrip(
     return null;
   }
 
-  const origins = nearestSubwayComplexes(
+  let origins = nearestSubwayComplexes(
     start.lat,
     start.lon,
     pack,
     3,
     STATION_RADIUS_M,
   );
-  const dests = nearestSubwayComplexes(
+  let dests = nearestSubwayComplexes(
     end.lat,
     end.lon,
     pack,
     3,
     STATION_RADIUS_M,
   );
+  let usedRelaxed = false;
+  if ((origins.length === 0 || dests.length === 0) && allowRelaxedEnds) {
+    origins = nearestSubwayComplexes(
+      start.lat,
+      start.lon,
+      pack,
+      3,
+      RELAXED_STATION_RADIUS_M,
+    );
+    dests = nearestSubwayComplexes(
+      end.lat,
+      end.lon,
+      pack,
+      3,
+      RELAXED_STATION_RADIUS_M,
+    );
+    usedRelaxed = true;
+  }
   if (origins.length === 0 || dests.length === 0) return null;
+  if (!passesOnTrackVerification(pack, points, usedRelaxed)) return null;
 
   const durationS = Math.max(1, end.tst - start.tst);
   const distanceM = pathLengthM(points.map((p) => ({ lat: p.lat, lon: p.lon })));
@@ -426,6 +492,7 @@ export function matchSubwayTrip(
 
   return {
     mode: "subway",
+    label: "Subway",
     subtype: "subway",
     confidence: best.score < 400 ? "high" : "medium",
     transit,
