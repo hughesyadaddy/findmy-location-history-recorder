@@ -1,0 +1,58 @@
+# Add under "services:" in /volume1/Apps/Find_My_Tracker/docker-compose.yaml
+  # 2026-12-25 FMT-54 step 2: stale-only hidden Find My refresh for Jose, Diego and Hernan.
+  # Publishes a non-retained findmysyncplus/refresh_sync only when one of them has no new fix
+  # for STALE_AFTER_SEC. Kill switch: STALE_REFRESH_ENABLED=false, or stop this container.
+  # MQTT login (dedicated user findmy-refresh) in ./secrets/stale-refresh.env (root 600).
+  findmy-stale-refresh:
+    build: ./stale-refresh
+    image: findmy-stale-refresh:1.0
+    container_name: findmy-stale-refresh
+    networks: [findmy]
+    env_file: ./secrets/stale-refresh.env
+    environment:
+      MQTT_HOST: findmy-mosquitto
+      MQTT_PORT: "1883"
+      STALE_REFRESH_ENABLED: "true"
+      STALE_AFTER_SEC: "180"
+      MIN_PUBLISH_GAP_SEC: "60"
+      BACKOFF_AFTER: "3"
+      BACKOFF_STALE_SEC: "600"
+      RESPONSE_WINDOW_SEC: "45"
+      LOG_FILE: /logs/decisions.log
+      TZ: America/New_York
+    volumes:
+      - ./stale-refresh/logs:/logs
+    restart: unless-stopped
+    mem_limit: 64m
+    depends_on:
+      - findmy-mosquitto
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "3"
+
+  # 2026-12-25 FMT-54: fix-interval logger (passive subscriber, bridge read-only login) moved
+  # into the project so it survives NAS reboots. Writes to ./tests/fix-interval.
+  findmy-fixint-logger:
+    image: findmy-stale-refresh:1.0
+    container_name: findmy-fixint-logger
+    networks: [findmy]
+    command: ["python", "/logs/fixint_logger.py"]
+    env_file: ./secrets/fixint-logger.env
+    environment:
+      MQTT_HOST: findmy-mosquitto
+      MQTT_PORT: "1883"
+      OUT_DIR: /logs
+      TZ: America/New_York
+    volumes:
+      - ./tests/fix-interval:/logs
+    restart: unless-stopped
+    mem_limit: 64m
+    depends_on:
+      - findmy-mosquitto
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"
