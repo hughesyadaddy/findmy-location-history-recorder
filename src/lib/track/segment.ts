@@ -156,6 +156,106 @@ interface StopSpan {
  * 2. Every span between consecutive stops (and any moving prefix/suffix) is one
  *    continuous trip — brief pauses never split a trip, and trips never overlap stops.
  */
+/** Turnaround stop: two slow fixes >= 10 min apart, both far (>= 3 km) from where the trip started. */
+const TURNAROUND_MIN_GAP_S = 10 * 60;
+const TURNAROUND_MAX_MPH = 4;
+const TURNAROUND_AREA_M = 1000;
+const TURNAROUND_FAR_M = 3000;
+/** Turnaround stop: the trip must later come back within this fraction of its farthest distance. */
+const TURNAROUND_RETURN_FRACTION = 0.5;
+/** Mid-trip errand stop: two slow fixes >= 15 min apart and close together. */
+const ERRAND_MIN_GAP_S = 15 * 60;
+const ERRAND_MAX_MPH = 3;
+const ERRAND_AREA_M = 400;
+const MPS_TO_MPH = 2.23694;
+
+function mphBetween(a: RecorderLocation, b: RecorderLocation): number {
+  const dt = b.tst - a.tst;
+  return dt > 0 ? (distTo(a, b) / dt) * MPS_TO_MPH : 0;
+}
+
+/**
+ * Brief stops that sparse Find My pings hide from the stay-point pass.
+ * Looks only at fixes that are not already inside a detected stop.
+ * 1. Turnaround: on an out-and-back trip, two slow fixes (>= 10 min apart, <= 4 mph,
+ *    within 1 km of each other) that sit far (>= 3 km) from the trip start and near
+ *    the farthest point, after which the trip heads back toward the start.
+ * 2. Errand: two slow fixes >= 15 min apart, <= 3 mph, within 400 m of each other.
+ * Short traffic lights (a few minutes) never qualify.
+ */
+function findBriefStops(
+  run: RecorderLocation[],
+  found: StopSpan[],
+): StopSpan[] {
+  const inFound = (idx: number) =>
+    found.some((f) => idx >= f.startIdx && idx <= f.endIdx);
+  const extra: StopSpan[] = [];
+  const taken = (idx: number) =>
+    inFound(idx) || extra.some((f) => idx >= f.startIdx && idx <= f.endIdx);
+
+  for (let i = 0; i + 1 < run.length; i++) {
+    if (taken(i) || taken(i + 1)) continue;
+    const a = run[i]!;
+    const b = run[i + 1]!;
+    const dt = b.tst - a.tst;
+    if (dt >= SIGNAL_GAP_S) continue;
+    const apart = distTo(a, b);
+    const mph = mphBetween(a, b);
+
+    let hit = false;
+
+    // 2. Mid-trip errand stop
+    if (dt >= ERRAND_MIN_GAP_S && mph <= ERRAND_MAX_MPH && apart <= ERRAND_AREA_M) {
+      hit = true;
+    }
+
+    // 1. Turnaround stop
+    if (
+      !hit &&
+      dt >= TURNAROUND_MIN_GAP_S &&
+      mph <= TURNAROUND_MAX_MPH &&
+      apart <= TURNAROUND_AREA_M
+    ) {
+      // Enclosing moving window: from the end of the previous stop (or run start)
+      // to the start of the next stop (or run end).
+      let s = i;
+      while (s > 0 && !inFound(s - 1)) s--;
+      let e = i + 1;
+      while (e < run.length - 1 && !inFound(e + 1)) e++;
+      const origin = run[s]!;
+      const dA = distTo(a, origin);
+      const dB = distTo(b, origin);
+      let far = 0;
+      for (let k = s; k <= e; k++) far = Math.max(far, distTo(run[k]!, origin));
+      const farPair = Math.max(dA, dB);
+      const isFar =
+        Math.min(dA, dB) >= TURNAROUND_FAR_M && farPair >= 0.7 * far;
+      let returns = false;
+      for (let k = i + 2; k <= e && !returns; k++) {
+        if (distTo(run[k]!, origin) <= TURNAROUND_RETURN_FRACTION * farPair) {
+          returns = true;
+        }
+      }
+      if (isFar && returns) hit = true;
+    }
+
+    if (hit) {
+      // Anchor on a real fix, not the midpoint: the two fixes can be several
+      // blocks apart, and the midpoint can land on a place nobody visited.
+      // Prefer the fix farther from the trip start (the turnaround point).
+      const stop = buildStop([a, b]);
+      let s = i;
+      while (s > 0 && !inFound(s - 1)) s--;
+      const origin = run[s]!;
+      const anchor = distTo(a, origin) >= distTo(b, origin) ? a : b;
+      stop.lat = anchor.lat;
+      stop.lon = anchor.lon;
+      extra.push({ startIdx: i, endIdx: i + 1, stop });
+    }
+  }
+  return extra;
+}
+
 function segmentRun(
   run: RecorderLocation[],
   stops: StopSegment[],
@@ -220,6 +320,14 @@ function segmentRun(
     } else {
       i++;
     }
+  }
+
+  const brief = findBriefStops(run, found);
+  if (brief.length > 0) {
+    found.push(...brief);
+    found.sort((x, y) => x.startIdx - y.startIdx);
+    stops.push(...brief.map((b) => b.stop));
+    stops.sort((x, y) => x.arriveTst - y.arriveTst);
   }
 
   if (found.length === 0) {
