@@ -259,3 +259,98 @@ describe("zero trip/stop overlap & sliding-window stop detection", () => {
     expect(trips[0]!.endTst).toBe(t0 + 2800);
   });
 });
+
+describe("brief turnaround and errand stops", () => {
+  // ~1 km north per 0.009 degrees latitude.
+  const HOME = { lat: 40.7, lon: -73.95 };
+  const north = (km: number, eastKm = 0) => ({
+    lat: HOME.lat + km * 0.009,
+    lon: HOME.lon + eastKm * 0.0118,
+  });
+  const at = (tst: number, p: { lat: number; lon: number }) =>
+    loc(tst, p.lat, p.lon, 10);
+
+  it("splits a Home -> Home loop at a sparse 10-minute turnaround stop", () => {
+    const t0 = 1_798_300_000;
+    const points: RecorderLocation[] = [
+      at(t0, HOME),
+      at(t0 + 1800, HOME), // home stop
+      at(t0 + 1860, north(0.2)),
+      at(t0 + 2000, north(1.2)),
+      at(t0 + 2250, north(4.0)),
+      at(t0 + 2760, north(7.0)), // arrives at far end
+      at(t0 + 2760 + 636, north(7.0, 0.75)), // 10.6 min later, ~750 m away, slow
+      at(t0 + 2760 + 636 + 574, north(2.0)), // driving back
+      at(t0 + 2760 + 636 + 700, north(0.6)),
+      at(t0 + 2760 + 636 + 1080, HOME), // back home
+      at(t0 + 2760 + 636 + 1080 + 3600, HOME),
+    ];
+    const { stops, trips } = segmentLocations(points);
+    expect(stops).toHaveLength(3);
+    const turn = stops[1]!;
+    expect(turn.arriveTst).toBe(t0 + 2760);
+    expect(turn.leaveTst).toBe(t0 + 2760 + 636);
+    // Anchored on the real far-end fix, not the midpoint between the two fixes.
+    expect(turn.lat).toBeCloseTo(north(7.0).lat, 5);
+    expect(trips).toHaveLength(2);
+    expect(trips[0]!.endTst).toBe(turn.arriveTst);
+    expect(trips[1]!.startTst).toBeGreaterThanOrEqual(turn.leaveTst);
+    for (const t of trips) {
+      for (const s of stops) {
+        expect(t.endTst <= s.arriveTst || t.startTst >= s.leaveTst).toBe(true);
+      }
+    }
+  });
+
+  it("marks a 15-minute mid-trip errand stop", () => {
+    const t0 = 1_798_320_000;
+    const points: RecorderLocation[] = [
+      at(t0, HOME),
+      at(t0 + 1800, HOME),
+      at(t0 + 2100, north(1.5)),
+      at(t0 + 2400, north(3.0)), // arrives at errand
+      at(t0 + 2400 + 16 * 60, north(3.1, 0.1)), // 16 min later, ~150 m away
+      at(t0 + 2400 + 16 * 60 + 300, north(4.5)),
+      at(t0 + 2400 + 16 * 60 + 600, north(6.0)), // destination
+      at(t0 + 2400 + 16 * 60 + 600 + 3600, north(6.0)),
+    ];
+    const { stops, trips } = segmentLocations(points);
+    expect(stops).toHaveLength(3);
+    expect(stops[1]!.arriveTst).toBe(t0 + 2400);
+    expect(stops[1]!.leaveTst).toBe(t0 + 2400 + 16 * 60);
+    expect(trips).toHaveLength(2);
+  });
+
+  it("does not turn a 5-minute traffic-light pause into a stop", () => {
+    const t0 = 1_798_340_000;
+    const points: RecorderLocation[] = [
+      at(t0, HOME),
+      at(t0 + 1800, HOME),
+      at(t0 + 2100, north(2.0)),
+      at(t0 + 2400, north(4.0)), // paused at a light
+      at(t0 + 2400 + 5 * 60, north(4.05)), // 5 min later, still there
+      at(t0 + 2700 + 5 * 60, north(6.0)),
+      at(t0 + 3000 + 5 * 60, north(6.0)),
+      at(t0 + 3000 + 5 * 60 + 3600, north(6.0)),
+    ];
+    const { stops, trips } = segmentLocations(points);
+    expect(stops).toHaveLength(2);
+    expect(trips).toHaveLength(1);
+  });
+
+  it("leaves a short out-and-back ride with a ~10-minute pause under 3 km alone", () => {
+    const t0 = 1_798_360_000;
+    const points: RecorderLocation[] = [
+      at(t0, HOME),
+      at(t0 + 1800, HOME),
+      at(t0 + 2100, north(2.0)),
+      at(t0 + 2100 + 645, north(1.85, 0.1)), // 10.8 min later, ~200 m away
+      at(t0 + 2100 + 645 + 70, north(1.4)),
+      at(t0 + 2100 + 645 + 270, north(0.5)),
+      at(t0 + 2100 + 645 + 460, HOME),
+      at(t0 + 2100 + 645 + 460 + 1800, HOME),
+    ];
+    const { stops } = segmentLocations(points);
+    expect(stops).toHaveLength(2);
+  });
+});
