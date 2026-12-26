@@ -24,7 +24,10 @@ import {
 } from "@/lib/map/geojson";
 import { faceDataUrl, initialsFromName } from "@/components/ui/avatarUtils";
 import { suppressOverviewPersonMarkers } from "@/components/map/overviewMarkers";
-import { selectPingAvatarPoints } from "@/components/map/pingAvatars";
+import {
+  selectBreadcrumbPoints,
+  selectPingAvatarPoints,
+} from "@/components/map/pingAvatars";
 import {
   boundsForTripFocus,
   maxZoomForTripDistance,
@@ -500,7 +503,12 @@ export function TrackerMap({
         selectedTimelineId,
         mapColors.gapLine,
       );
-      const breadcrumbs = buildBreadcrumbsGeoJson(historyLocations);
+      const selectedTripForDots = selectedTimelineId
+        ? (analysis.trips.find((t) => t.id === selectedTimelineId) ?? null)
+        : null;
+      const breadcrumbs = buildBreadcrumbsGeoJson(
+        selectBreadcrumbPoints(historyLocations, selectedTripForDots),
+      );
       historySyncCleanupRef.current?.();
       historySyncCleanupRef.current = syncHistoryGeoJson(
         map,
@@ -643,11 +651,7 @@ export function TrackerMap({
       const selectedTrip = selectedTimelineId
         ? (analysis.trips.find((t) => t.id === selectedTimelineId) ?? null)
         : null;
-      const pings = selectPingAvatarPoints(
-        historyLocations,
-        analysis.stops,
-        selectedTrip,
-      );
+      const pings = selectPingAvatarPoints(historyLocations, selectedTrip);
       if (!pings.length) return clearPingAvatars;
 
       const faceSrc = faceDataUrl(historyFace ?? undefined);
