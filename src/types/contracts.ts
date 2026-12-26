@@ -343,6 +343,10 @@ export interface TrackerMapHandle {
   flyToStop: (lat: number, lon: number) => void;
   flyToGap: (gap: GapSegment) => void;
   flyToTrip: (tripId: string) => void;
+  /** Frame a stop together with the trips that arrived there and left it. */
+  flyToStopContext: (stopId: string) => void;
+  /** Fit the whole history range (overview). */
+  fitHistory: () => void;
 }
 
 export interface AppHeaderProps {

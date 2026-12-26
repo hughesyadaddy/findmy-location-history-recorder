@@ -21,6 +21,7 @@ import {
 } from "@/lib/track/transportMode";
 import type { StopPlaceResult, StopSegment, TransportMode, TripSegment } from "@/types/contracts";
 import { SubwayLinePillRow } from "./SubwayLinePill";
+import { TripSelectionContext } from "./SelectionContext";
 import { formatPillDate } from "@/lib/map/labels";
 import {
   TRAVEL_MODE_ACCENT,
@@ -117,8 +118,9 @@ export function TravelBubble({
   const badgeBg = `color-mix(in srgb, ${accent} 22%, transparent)`;
 
   const handleClick = () => {
+    // Clicking the selected trip again clears the selection (back to overview).
     if (selected) {
-      onTripFocus?.(trip.id);
+      onSelect(null);
       return;
     }
     onSelect(trip.id);
@@ -242,6 +244,14 @@ export function TravelBubble({
             ) : null}
           </div>
         </button>
+        {selected ? (
+          <TripSelectionContext
+            trip={trip}
+            stops={stops}
+            stopPlaces={stopPlaces}
+            onSelect={onSelect}
+          />
+        ) : null}
       </article>
     </li>
   );

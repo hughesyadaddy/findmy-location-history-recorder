@@ -95,19 +95,27 @@ export type BuildStopsOptions = {
   selectedId: string | null;
   hoveredId?: string | null;
   placeNames?: Record<string, string>;
+  /**
+   * Stops that belong to the current selection (the selected stop, or the
+   * departure/arrival stops of a selected trip). When given, every other stop
+   * is marked `dimmed` so the selection story stands out.
+   */
+  focusStopIds?: ReadonlySet<string> | null;
 };
 
 export function buildStopsGeoJson(
   stops: StopSegment[],
   options: BuildStopsOptions,
 ): GeoJSON.FeatureCollection<GeoJSON.Point> {
-  const { selectedId, hoveredId = null, placeNames = {} } = options;
+  const { selectedId, hoveredId = null, placeNames = {}, focusStopIds = null } = options;
   const features: GeoJSON.Feature<GeoJSON.Point>[] = stops.map((stop, orderIndex) => {
     const dwellS = dwellSeconds(stop);
     const placeName =
       placeNames[stop.id] ?? stop.placeLabel ?? "";
     const selected = stop.id === selectedId;
     const hovered = stop.id === hoveredId;
+    const related = focusStopIds != null && focusStopIds.has(stop.id);
+    const dimmed = focusStopIds != null && !related;
     const pillLabel = formatStopPillLabel(
       placeName,
       dwellS,
@@ -124,6 +132,8 @@ export function buildStopsGeoJson(
         bubbleRadius: stopBubbleRadiusFromDwell(dwellS),
         selected,
         hovered,
+        related,
+        dimmed,
         placeName,
         pillLabel,
         labelPriority: stopLabelPriority(dwellS, selected, hovered),
@@ -145,6 +155,11 @@ export function buildTripsGeoJson(
   stops: StopSegment[] = [],
   gaps: GapSegment[] = [],
   pack?: TransitPackIndex | null,
+  /**
+   * Trips highlighted by the current selection: the selected trip, or the
+   * incoming + outgoing legs of a selected stop. Defaults to `selectedId`.
+   */
+  focusTripIds?: ReadonlySet<string> | null,
 ): GeoJSON.FeatureCollection<GeoJSON.LineString> {
   const tripCount = trips.length;
   const ranked = [...trips].sort((a, b) => b.endTst - a.endTst);
@@ -157,7 +172,9 @@ export function buildTripsGeoJson(
     const route = buildTripRoute(trip, locations, stops, gaps, pack);
     const coordinates = route.coordinates;
     if (coordinates.length < 2) continue;
-    const selected = trip.id === selectedId;
+    const selected = focusTripIds
+      ? focusTripIds.has(trip.id)
+      : trip.id === selectedId;
     const recencyRank = recencyRankById.get(trip.id) ?? 0;
     const { lineOpacity, lineWidth } = tripRecencyStyle(
       recencyRank,

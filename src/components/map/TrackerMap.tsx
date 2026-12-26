@@ -28,8 +28,10 @@ import {
   selectBreadcrumbPoints,
   selectPingAvatarPoints,
 } from "@/components/map/pingAvatars";
+import { selectionFocus } from "@/lib/track/selectionFocus";
 import {
   boundsForTripFocus,
+  coordinatesForTripFocus,
   maxZoomForTripDistance,
 } from "@/components/map/tripMapFocus";
 import { mapFitPadding } from "@/lib/map/fitPadding";
@@ -178,6 +180,22 @@ export function TrackerMap({
     ]);
 
     const historyFeatureClickAtRef = useRef(0);
+    const selectedTimelineIdRef = useRef<string | null>(selectedTimelineId);
+    useEffect(() => {
+      selectedTimelineIdRef.current = selectedTimelineId;
+    }, [selectedTimelineId]);
+
+    /** Trips whose recorded pings are shown: the selected trip, or both legs of a selected stop. */
+    const focusTrips = useMemo(() => {
+      if (!analysis || !selectedTimelineId) return [];
+      const trip = analysis.trips.find((t) => t.id === selectedTimelineId);
+      if (trip) return [trip];
+      const focus = selectionFocus(analysis, selectedTimelineId);
+      if (focus?.kind !== "stop") return [];
+      return [focus.incomingTrip, focus.outgoingTrip].filter(
+        (t): t is NonNullable<typeof t> => t != null,
+      );
+    }, [analysis, selectedTimelineId]);
     const analysisFitKeyRef = useRef<string | null>(null);
 
     const visibleLocations = useMemo(() => {
@@ -362,6 +380,61 @@ export function TrackerMap({
       [analysis, historyLocations, runProgrammaticCamera],
     );
 
+    const flyToStopContext = useCallback(
+      (stopId: string) => {
+        const map = mapInstance.current;
+        if (!map || !analysis) return;
+        const stop = analysis.stops.find((x) => x.id === stopId);
+        if (!stop) return;
+        const focus = selectionFocus(analysis, stopId);
+        const coords: [number, number][] = [[stop.lon, stop.lat]];
+        if (focus?.kind === "stop") {
+          for (const t of [focus.incomingTrip, focus.outgoingTrip]) {
+            if (!t) continue;
+            coords.push(
+              ...coordinatesForTripFocus(
+                t,
+                historyLocations,
+                analysis.stops,
+                analysis.gaps,
+              ),
+            );
+          }
+        }
+        if (coords.length === 1) {
+          flyToLonLat(stop.lon, stop.lat, 15.5);
+          return;
+        }
+        const b = new maplibregl.LngLatBounds(coords[0]!, coords[0]!);
+        coords.forEach((c) => b.extend(c));
+        runProgrammaticCamera(() => {
+          map.fitBounds(b, {
+            padding: getPaddingRef.current(map),
+            maxZoom: 15,
+            duration: 900,
+          });
+        });
+      },
+      [analysis, flyToLonLat, historyLocations, runProgrammaticCamera],
+    );
+
+    const fitHistory = useCallback(() => {
+      const map = mapInstance.current;
+      if (!map || !analysis) {
+        fitAllImpl();
+        return;
+      }
+      const bounds = computeAnalysisBounds(analysis, historyLocations);
+      if (!bounds) return;
+      runProgrammaticCamera(() => {
+        map.fitBounds(bounds, {
+          padding: getPaddingRef.current(map),
+          maxZoom: 14,
+          duration: 900,
+        });
+      });
+    }, [analysis, fitAllImpl, historyLocations, runProgrammaticCamera]);
+
     useEffect(() => {
       const handle: TrackerMapHandle = {
         fitAll: fitAllImpl,
@@ -369,12 +442,23 @@ export function TrackerMap({
         flyToStop,
         flyToGap,
         flyToTrip,
+        flyToStopContext,
+        fitHistory,
       };
       if (mapRef) mapRef.current = handle;
       return () => {
         if (mapRef?.current === handle) mapRef.current = null;
       };
-    }, [mapRef, fitAllImpl, flyToPerson, flyToStop, flyToGap, flyToTrip]);
+    }, [
+      mapRef,
+      fitAllImpl,
+      flyToPerson,
+      flyToStop,
+      flyToGap,
+      flyToTrip,
+      flyToStopContext,
+      fitHistory,
+    ]);
 
     const index = useMemo(() => {
       const sc = new Supercluster<PinProps, PinProps>({
@@ -486,10 +570,12 @@ export function TrackerMap({
       const map = mapInstance.current;
       if (!map || !mapReady || !historyMode || !analysis) return;
       const hotspots = buildHotspotsGeoJson(analysis.hotspots);
+      const focus = selectionFocus(analysis, selectedTimelineId);
       const stops = buildStopsGeoJson(analysis.stops, {
         selectedId: selectedTimelineId,
         hoveredId: hoveredStopId,
         placeNames: stopPlaceNames,
+        focusStopIds: focus ? focus.stopIds : null,
       });
       const trips = buildTripsGeoJson(
         analysis.trips,
@@ -497,17 +583,16 @@ export function TrackerMap({
         selectedTimelineId,
         analysis.stops,
         analysis.gaps,
+        undefined,
+        focus ? focus.tripIds : null,
       );
       const gaps = buildGapsGeoJson(
         analysis.gaps,
         selectedTimelineId,
         mapColors.gapLine,
       );
-      const selectedTripForDots = selectedTimelineId
-        ? (analysis.trips.find((t) => t.id === selectedTimelineId) ?? null)
-        : null;
       const breadcrumbs = buildBreadcrumbsGeoJson(
-        selectBreadcrumbPoints(historyLocations, selectedTripForDots),
+        selectBreadcrumbPoints(historyLocations, focusTrips),
       );
       historySyncCleanupRef.current?.();
       historySyncCleanupRef.current = syncHistoryGeoJson(
@@ -528,6 +613,7 @@ export function TrackerMap({
       hoveredStopId,
       stopPlaceNames,
       resolvedTheme,
+      focusTrips,
     ]);
 
     useEffect(() => {
@@ -615,6 +701,7 @@ export function TrackerMap({
       clearStopAvatars();
       for (const stop of analysis.stops) {
         const el = buildStopAvatarEl();
+        el.dataset.stopId = stop.id;
         const marker = new maplibregl.Marker({ element: el, anchor: "center" })
           .setLngLat([stop.lon, stop.lat])
           .addTo(map);
@@ -648,10 +735,7 @@ export function TrackerMap({
       }
 
       clearPingAvatars();
-      const selectedTrip = selectedTimelineId
-        ? (analysis.trips.find((t) => t.id === selectedTimelineId) ?? null)
-        : null;
-      const pings = selectPingAvatarPoints(historyLocations, selectedTrip);
+      const pings = selectPingAvatarPoints(historyLocations, focusTrips);
       if (!pings.length) return clearPingAvatars;
 
       const faceSrc = faceDataUrl(historyFace ?? undefined);
@@ -681,7 +765,7 @@ export function TrackerMap({
         el.className = "fmt-ping-avatar";
         el.dataset.testid = "history-ping-avatar";
         el.dataset.pingAvatar = "true";
-        if (selectedTrip) el.dataset.selectedTrip = "true";
+        if (focusTrips.length) el.dataset.selectedTrip = "true";
         const tip = formatPingTip(p);
         el.title = tip;
         if (faceSrc) {
@@ -726,8 +810,21 @@ export function TrackerMap({
       mapReady,
       resolvedTheme,
       selectedTimelineId,
+      focusTrips,
       styleVersion,
     ]);
+
+    // Gently fade stop face markers that are outside the current selection story.
+    useEffect(() => {
+      const focus =
+        analysis && selectedTimelineId ? selectionFocus(analysis, selectedTimelineId) : null;
+      for (const [id, marker] of stopAvatarMarkersRef.current) {
+        const el = marker.getElement();
+        const dim = focus != null && !focus.stopIds.has(id);
+        el.style.opacity = dim ? "0.35" : "";
+        el.style.transition = "opacity 200ms ease";
+      }
+    }, [analysis, selectedTimelineId, historyMode, mapReady, resolvedTheme, styleVersion]);
 
     useEffect(() => {
       if (!mapReady || !historyMode || !analysis) return;
@@ -762,7 +859,9 @@ export function TrackerMap({
         if (!id) return;
         e.preventDefault();
         historyFeatureClickAtRef.current = performance.now();
-        onTimelineSelectRef.current({ kind: "stop", id });
+        onTimelineSelectRef.current(
+          selectedTimelineIdRef.current === id ? null : { kind: "stop", id },
+        );
         if (mobileLayoutRef.current) {
           onMobileHistoryFeatureTapRef.current?.();
         }
@@ -774,7 +873,9 @@ export function TrackerMap({
         if (!id) return;
         e.preventDefault();
         historyFeatureClickAtRef.current = performance.now();
-        onTimelineSelectRef.current({ kind: "trip", id });
+        onTimelineSelectRef.current(
+          selectedTimelineIdRef.current === id ? null : { kind: "trip", id },
+        );
         if (mobileLayoutRef.current) {
           onMobileHistoryFeatureTapRef.current?.();
         }
@@ -910,6 +1011,10 @@ export function TrackerMap({
           ],
         });
         if (feats.length) return;
+        // Clicking empty map clears the current stop/trip/gap selection.
+        if (selectedTimelineIdRef.current) {
+          onTimelineSelectRef.current(null);
+        }
         if (mobileLayoutRef.current) {
           onMobileMapBackgroundTapRef.current?.();
         }

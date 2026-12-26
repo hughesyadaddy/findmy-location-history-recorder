@@ -104,7 +104,7 @@ describe("TravelBubble", () => {
     expect(article?.getAttribute("data-travel-mode")).toBe("subway");
   });
 
-  it("selects on first click and refocuses without deselecting when already selected", () => {
+  it("selects on first click and clears the selection when clicked again", () => {
     const onSelect = vi.fn();
     const onTripFocus = vi.fn();
     const trip = baseTrip({
@@ -151,9 +151,13 @@ describe("TravelBubble", () => {
       </ol>,
     );
     const selectedArticle = document.querySelector('[data-timeline-key="trip:trip-1000"]')!;
-    fireEvent.click(within(selectedArticle as HTMLElement).getByRole("button"));
-    expect(onSelect).not.toHaveBeenCalled();
-    expect(onTripFocus).toHaveBeenCalledWith("trip-1000");
+    fireEvent.click(
+      (selectedArticle as HTMLElement).querySelector<HTMLElement>(
+        "button.fmt-timeline-selectable",
+      )!,
+    );
+    expect(onSelect).toHaveBeenCalledWith(null);
+    expect(onTripFocus).not.toHaveBeenCalled();
   });
 
   it("shows MTA line bullets, transfer station, Citi Bike badge, and evidence cue", () => {
