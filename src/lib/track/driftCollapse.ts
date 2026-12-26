@@ -206,6 +206,21 @@ function shortArrivalBefore(
   };
 }
 
+function isSlowDriftLeg(
+  trip: TripSegment,
+  filtered: readonly RecorderLocation[],
+): boolean {
+  const pts = pointsBetween(filtered, trip.startTst, trip.endTst);
+  if (pts.length < 2) return false;
+  const durationS = Math.max(1, trip.endTst - trip.startTst);
+  const pathM =
+    trip.distanceM > 0
+      ? trip.distanceM
+      : pathLengthM(pts.map((p) => ({ lat: p.lat, lon: p.lon })));
+  const avgKmh = (pathM / 1000) / (durationS / 3600);
+  return avgKmh < DRIFT_MAX_AVG_SPEED_KMH && maxGoodSegmentKmh(pts) <= DRIFT_MAX_GOOD_SEGMENT_KMH;
+}
+
 export function collapseDriftTrips(
   stopsIn: readonly StopSegment[],
   tripsIn: readonly TripSegment[],
@@ -213,8 +228,76 @@ export function collapseDriftTrips(
   filtered: readonly RecorderLocation[],
 ): DriftCollapseResult {
   let stops = [...stopsIn].sort((a, b) => a.arriveTst - b.arriveTst);
+  let trips = [...tripsIn].sort((a, b) => a.startTst - b.startTst);
+
+  // Collapse an isolated cell-tower offset stop (within DRIFT_MAX_EXCURSION_M of
+  // home, reached and left at < DRIFT_MAX_AVG_SPEED_KMH) back into the home stop.
+  for (let idx = 0; idx < stops.length; idx++) {
+    const mid = stops[idx]!;
+    const next = stops[idx + 1];
+    if (!next) continue;
+    if (dist(mid, next) > DRIFT_MAX_EXCURSION_M || dist(mid, next) <= STOP_RADIUS_M) continue;
+    const outTrip = trips.find(
+      (t) => t.startTst >= mid.leaveTst - LINK_SLACK_S && t.endTst <= next.arriveTst + LINK_SLACK_S,
+    );
+    if (!outTrip || gapBetween(gaps, mid.leaveTst, next.arriveTst)) continue;
+    if (!isSlowDriftLeg(outTrip, filtered)) continue;
+    const prev = idx > 0 ? stops[idx - 1]! : null;
+    const sameAsPrev = !!prev && dist(prev, next) <= STOP_RADIUS_M;
+    const restoredPrev = !sameAsPrev
+      ? shortArrivalBefore(
+          { ...outTrip, startTst: mid.arriveTst, endTst: mid.leaveTst },
+          next,
+          stops,
+          trips,
+          gaps,
+          filtered,
+        )
+      : null;
+    const anchorPrev = sameAsPrev ? prev : restoredPrev;
+    if (!anchorPrev) continue;
+    const inTrip = trips.find(
+      (t) => t.startTst >= anchorPrev.leaveTst - LINK_SLACK_S && t.endTst <= mid.arriveTst + LINK_SLACK_S,
+    );
+    // For a restored short arrival before mid, the incoming trip to mid may cover the whole commute + drift;
+    // trim it to end at anchorPrev.arriveTst if it starts elsewhere, or drop it if it's a slow drift leg.
+    const dropIds = new Set<string>([outTrip.id]);
+    if (inTrip && isSlowDriftLeg(inTrip, filtered)) {
+      dropIds.add(inTrip.id);
+    } else if (restoredPrev) {
+      // Trim the incoming commute trip to end at the restored arrival stop
+      trips = trips.map((t) => {
+        if (t.endTst === mid.arriveTst && t.startTst < restoredPrev.arriveTst) {
+          const trimmedPts = pointsBetween(filtered, t.startTst, restoredPrev.arriveTst);
+          if (trimmedPts.length >= 2) {
+            return {
+              ...t,
+              endTst: restoredPrev.arriveTst,
+              distanceM: pathLengthM(trimmedPts.map((p) => ({ lat: p.lat, lon: p.lon }))),
+              pointTsts: trimmedPts.map((p) => p.tst),
+            };
+          }
+        }
+        return t;
+      });
+    } else {
+      continue;
+    }
+    const mergedHome: StopSegment = {
+      ...next,
+      arriveTst: Math.min(anchorPrev.arriveTst, next.arriveTst),
+      leaveTst: Math.max(anchorPrev.leaveTst, next.leaveTst),
+      pointCount: (anchorPrev.pointCount ?? 0) + (next.pointCount ?? 0),
+    };
+    stops = stops
+      .filter((s) => s.id !== mid.id && s.id !== next.id && (!sameAsPrev || s.id !== prev!.id))
+      .concat(mergedHome)
+      .sort((a, b) => a.arriveTst - b.arriveTst);
+    trips = trips.filter((t) => !dropIds.has(t.id));
+    idx = -1; // restart scan cleanly
+  }
+
   const kept: TripSegment[] = [];
-  const trips = [...tripsIn].sort((a, b) => a.startTst - b.startTst);
 
   for (const trip of trips) {
     let prev = prevStopFor(trip, stops);

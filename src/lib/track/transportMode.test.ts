@@ -133,7 +133,7 @@ describe("inferTransportMode — mode families", () => {
     expect(inference.avgSpeedKmh).toBeLessThan(9);
   });
 
-  it("detects cycling", () => {
+  it("classifies slow urban road speeds as driving rather than guessing cycling", () => {
     const start = BASE_TST;
     const end = start + 40 * 60;
     const points: RecorderLocation[] = [];
@@ -152,8 +152,8 @@ describe("inferTransportMode — mode families", () => {
       points[points.length - 1]!.tst,
     ]);
     const inference = inferTransportMode(seg, points);
-    expect(inference.mode).toBe("bike");
-    expect(inference.label).toBe("Cycling");
+    expect(inference.mode).toBe("car");
+    expect(inference.label).toBe("Driving");
   });
 
   it("detects highway driving", () => {

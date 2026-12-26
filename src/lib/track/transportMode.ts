@@ -419,25 +419,18 @@ export function inferTransportMode(
     );
   }
 
-  const bikeSteady =
-    metrics.degradedAccRatio < 0.35 &&
-    !metrics.hasTunnelBlackout &&
-    metrics.maxGapS <= 6 * 60;
-
+  // Do not guess Cycling from slow city speeds (9-24 km/h is normal urban traffic).
+  // Cycling is only emitted when dots follow a dedicated off-road bike path / greenway.
   if (
     effectiveAvg >= 9 &&
-    effectiveAvg <= 24 &&
-    maxSpeedKmh < 34 &&
-    distanceM >= 600 &&
-    distanceM <= 30_000 &&
-    bikeSteady &&
-    metrics.pointsPerKm >= 0.65
+    surfaceGpsSteady(metrics) &&
+    distanceM >= 600
   ) {
     return result(
-      "bike",
-      "high",
+      "car",
+      metrics.pointsPerKm >= 1.0 ? "high" : "medium",
       metrics,
-      `Steady surface pace · ${mphSnippet(avgSpeedKmh)} avg`,
+      `Road speeds · ${mphSnippet(avgSpeedKmh)} avg`,
     );
   }
 

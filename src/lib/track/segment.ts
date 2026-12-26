@@ -12,29 +12,19 @@ import {
   type LatLon,
 } from "@/lib/geo/distance";
 import {
-  DRIFT_MAX_EXCURSION_M,
   SIGNAL_GAP_S,
   STOP_MIN_DURATION_S,
   STOP_RADIUS_M,
-  TRAVEL_DEBOUNCE_POINTS,
   TRIP_SIMPLIFY_TOLERANCE_M,
 } from "./constants";
 import { filterLocations } from "./filter";
 
-interface PendingStop {
-  points: RecorderLocation[];
-  centroid: LatLon;
-  arriveTst: number;
-}
-
-interface PendingTrip {
-  points: RecorderLocation[];
-  startTst: number;
-}
-
-type SegmentMode =
-  | { kind: "stop"; data: PendingStop }
-  | { kind: "trip"; data: PendingTrip };
+/** Minimum observed dwell (s) for a sparse-fix stay followed by a long quiet window. */
+const SPARSE_STAY_MIN_DWELL_S = 3 * 60;
+/** Max distance (m) of the first post-quiet fix from the cluster to count as leaving that stay. */
+const SPARSE_STAY_DEPART_MAX_M = 500;
+/** Max drift from a cluster's initial anchor (m) so slow walking cannot drag a stop forward. */
+const STOP_ANCHOR_MAX_M = STOP_RADIUS_M * 1.5;
 
 export interface SegmentResult {
   stops: StopSegment[];
@@ -49,60 +39,24 @@ export interface SegmentOptions {
   rangeIncludesNow?: boolean;
 }
 
-function distToCentroid(loc: RecorderLocation, c: LatLon): number {
+function distTo(loc: RecorderLocation, c: LatLon): number {
   return haversineMeters(loc.lat, loc.lon, c.lat, c.lon);
 }
 
-function trimPointsThrough(
-  points: RecorderLocation[],
-  endTst: number,
-): RecorderLocation[] {
-  return points.filter((p) => p.tst <= endTst);
-}
-
-function finalizeStop(pending: PendingStop, leaveTst?: number): StopSegment | null {
-  if (pending.points.length === 0) return null;
-  const leave = leaveTst ?? pending.points[pending.points.length - 1]!.tst;
-  const duration = leave - pending.arriveTst;
-  if (duration < STOP_MIN_DURATION_S) return null;
+function buildStop(points: RecorderLocation[]): StopSegment {
   const c = weightedCentroid(
-    pending.points.map((p) => ({ lat: p.lat, lon: p.lon, acc: p.acc })),
+    points.map((p) => ({ lat: p.lat, lon: p.lon, acc: p.acc })),
   );
+  const arriveTst = points[0]!.tst;
+  const leaveTst = points[points.length - 1]!.tst;
   return {
     kind: "stop",
-    id: `stop-${pending.arriveTst}`,
-    arriveTst: pending.arriveTst,
-    leaveTst: leave,
+    id: `stop-${arriveTst}`,
+    arriveTst,
+    leaveTst,
     lat: c.lat,
     lon: c.lon,
-    pointCount: pending.points.length,
-  };
-}
-
-function finalizeTrip(pending: PendingTrip, endTst?: number): TripSegment | null {
-  const points =
-    endTst !== undefined
-      ? trimPointsThrough(pending.points, endTst)
-      : pending.points;
-  if (points.length < 2) return null;
-  const end = endTst ?? points[points.length - 1]!.tst;
-  const coords: LatLon[] = points.map((p) => ({
-    lat: p.lat,
-    lon: p.lon,
-  }));
-  const simplified = douglasPeucker(coords, TRIP_SIMPLIFY_TOLERANCE_M);
-  const simplifiedPoints =
-    simplified.length >= 2
-      ? matchSimplifiedToTimestamps(points, simplified)
-      : points;
-  const pointTsts = simplifiedPoints.map((p) => p.tst);
-  return {
-    kind: "trip",
-    id: `trip-${pending.startTst}`,
-    startTst: pending.startTst,
-    endTst: end,
-    distanceM: pathLengthM(coords),
-    pointTsts,
+    pointCount: points.length,
   };
 }
 
@@ -112,7 +66,7 @@ function matchSimplifiedToTimestamps(
 ): RecorderLocation[] {
   const matched: RecorderLocation[] = [];
   for (const s of simplified) {
-    let best = source[0];
+    let best = source[0]!;
     let bestD = Infinity;
     for (const p of source) {
       const d = haversineMeters(s.lat, s.lon, p.lat, p.lon);
@@ -127,10 +81,27 @@ function matchSimplifiedToTimestamps(
   return matched.length >= 2 ? matched : source;
 }
 
-function refreshCentroid(stop: PendingStop): void {
-  stop.centroid = weightedCentroid(
-    stop.points.map((p) => ({ lat: p.lat, lon: p.lon, acc: p.acc })),
-  );
+function buildTrip(points: RecorderLocation[]): TripSegment | null {
+  if (points.length < 2) return null;
+  const startTst = points[0]!.tst;
+  const endTst = points[points.length - 1]!.tst;
+  if (endTst <= startTst) return null;
+  const coords: LatLon[] = points.map((p) => ({ lat: p.lat, lon: p.lon }));
+  const distanceM = pathLengthM(coords);
+  if (distanceM <= 0) return null;
+  const simplified = douglasPeucker(coords, TRIP_SIMPLIFY_TOLERANCE_M);
+  const simplifiedPoints =
+    simplified.length >= 2
+      ? matchSimplifiedToTimestamps(points, simplified)
+      : points;
+  return {
+    kind: "trip",
+    id: `trip-${startTst}`,
+    startTst,
+    endTst,
+    distanceM,
+    pointTsts: simplifiedPoints.map((p) => p.tst),
+  };
 }
 
 function buildGap(
@@ -138,7 +109,6 @@ function buildGap(
   next: RecorderLocation,
   gaps: GapSegment[],
 ): void {
-  const movedM = haversineMeters(prev.lat, prev.lon, next.lat, next.lon);
   gaps.push({
     kind: "gap",
     id: `gap-${prev.tst}`,
@@ -149,7 +119,7 @@ function buildGap(
     fromLon: prev.lon,
     toLat: next.lat,
     toLon: next.lon,
-    movedM,
+    movedM: haversineMeters(prev.lat, prev.lon, next.lat, next.lon),
   });
 }
 
@@ -173,20 +143,143 @@ function buildOngoingGap(
   });
 }
 
-function closeForSignalGap(
-  mode: SegmentMode,
-  prev: RecorderLocation,
+interface StopSpan {
+  startIdx: number;
+  endIdx: number; // inclusive
+  stop: StopSegment;
+}
+
+/**
+ * Simple stay-point segmentation on a single continuous run (no signal gaps):
+ * 1. Find every stay cluster (dots sitting within STOP_RADIUS_M for >= STOP_MIN_DURATION_S,
+ *    or >= 3 min followed by a long quiet window whose next dot is still nearby).
+ * 2. Every span between consecutive stops (and any moving prefix/suffix) is one
+ *    continuous trip — brief pauses never split a trip, and trips never overlap stops.
+ */
+function segmentRun(
+  run: RecorderLocation[],
   stops: StopSegment[],
   trips: TripSegment[],
 ): void {
-  if (mode.kind === "trip") {
-    mode.data.points = trimPointsThrough(mode.data.points, prev.tst);
-    const t = finalizeTrip(mode.data, prev.tst);
+  if (run.length === 0) return;
+
+  const found: StopSpan[] = [];
+  let i = 0;
+
+  while (i < run.length) {
+    const anchor = run[i]!;
+    const cluster: RecorderLocation[] = [anchor];
+    let centroid: LatLon = { lat: anchor.lat, lon: anchor.lon };
+    let j = i + 1;
+
+    while (j < run.length) {
+      const p = run[j]!;
+      if (
+        distTo(p, centroid) <= STOP_RADIUS_M &&
+        distTo(p, anchor) <= STOP_ANCHOR_MAX_M
+      ) {
+        cluster.push(p);
+        centroid = weightedCentroid(
+          cluster.map((q) => ({ lat: q.lat, lon: q.lon, acc: q.acc })),
+        );
+        j++;
+        continue;
+      }
+      // 1-point GPS jitter tolerance: if a single fix strays outside the radius
+      // and the very next fix returns inside, keep the stay intact.
+      if (
+        j + 1 < run.length &&
+        distTo(run[j + 1]!, centroid) <= STOP_RADIUS_M &&
+        distTo(run[j + 1]!, anchor) <= STOP_ANCHOR_MAX_M
+      ) {
+        j++;
+        continue;
+      }
+      break;
+    }
+
+    const dwellS = cluster[cluster.length - 1]!.tst - cluster[0]!.tst;
+    const nextPt = j < run.length ? run[j]! : null;
+    const isNormalStop = dwellS >= STOP_MIN_DURATION_S;
+    const isSparseStay =
+      !isNormalStop &&
+      cluster.length >= 2 &&
+      dwellS >= SPARSE_STAY_MIN_DWELL_S &&
+      nextPt !== null &&
+      nextPt.tst - cluster[cluster.length - 1]!.tst >= STOP_MIN_DURATION_S &&
+      distTo(nextPt, centroid) <= SPARSE_STAY_DEPART_MAX_M;
+
+    if (isNormalStop || isSparseStay) {
+      const lastInClusterIdx = j - 1;
+      // Exclude a trailing stray skipped point if the last included point was earlier
+      const actualEndIdx = run.lastIndexOf(cluster[cluster.length - 1]!, lastInClusterIdx);
+      const stop = buildStop(cluster);
+      found.push({ startIdx: i, endIdx: actualEndIdx, stop });
+      stops.push(stop);
+      i = actualEndIdx + 1;
+    } else {
+      i++;
+    }
+  }
+
+  if (found.length === 0) {
+    // Pure moving run with no stops
+    if (run.length >= 2) {
+      const disp = haversineMeters(
+        run[0]!.lat,
+        run[0]!.lon,
+        run[run.length - 1]!.lat,
+        run[run.length - 1]!.lon,
+      );
+      if (disp > STOP_RADIUS_M) {
+        const t = buildTrip(run);
+        if (t) trips.push(t);
+      }
+    }
+    return;
+  }
+
+  // Leading trip before first stop
+  const firstStop = found[0]!;
+  if (firstStop.startIdx > 0) {
+    const leadPts = run.slice(0, firstStop.startIdx + 1);
+    const t = buildTrip(leadPts);
     if (t) trips.push(t);
-  } else {
-    mode.data.points = trimPointsThrough(mode.data.points, prev.tst);
-    const seg = finalizeStop(mode.data, prev.tst);
-    if (seg) stops.push(seg);
+  }
+
+  // One continuous trip between every pair of consecutive stops
+  for (let k = 0; k < found.length - 1; k++) {
+    const a = found[k]!;
+    const b = found[k + 1]!;
+    // Start at first departure fix after Stop A (strictly after A.leaveTst) and end at
+    // Stop B's arrival fix (=== B.arriveTst). If there are no intermediate fixes, connect
+    // A's last fix directly to B's first fix. Zero overlap in both cases.
+    const between = run.slice(a.endIdx + 1, b.startIdx + 1);
+    const tripPts =
+      between.length >= 2 ? between : [run[a.endIdx]!, run[b.startIdx]!];
+    const t = buildTrip(tripPts);
+    if (t) trips.push(t);
+  }
+
+  // Trailing trip after last stop
+  const lastStop = found[found.length - 1]!;
+  if (lastStop.endIdx < run.length - 1) {
+    const tailPts = run.slice(lastStop.endIdx + 1);
+    if (tailPts.length >= 2) {
+      const t = buildTrip(tailPts);
+      if (t) trips.push(t);
+    } else if (tailPts.length === 1) {
+      const moved = haversineMeters(
+        lastStop.stop.lat,
+        lastStop.stop.lon,
+        tailPts[0]!.lat,
+        tailPts[0]!.lon,
+      );
+      if (moved > STOP_RADIUS_M * 2) {
+        const t = buildTrip([run[lastStop.endIdx]!, tailPts[0]!]);
+        if (t) trips.push(t);
+      }
+    }
   }
 }
 
@@ -203,173 +296,20 @@ export function segmentFilteredPoints(
   const trips: TripSegment[] = [];
   const gaps: GapSegment[] = [];
 
-  let mode: SegmentMode = {
-    kind: "stop",
-    data: {
-      points: [sorted[0]],
-      centroid: { lat: sorted[0].lat, lon: sorted[0].lon },
-      arriveTst: sorted[0].tst,
-    },
-  };
-  let outsideBuffer: RecorderLocation[] = [];
-  let enterBuffer: RecorderLocation[] = [];
-
-  const emitStop = (pending: PendingStop, leaveTst?: number) => {
-    const seg = finalizeStop(pending, leaveTst);
-    if (seg) stops.push(seg);
-  };
-
-  let prev = sorted[0];
-
+  // Split into continuous runs separated by signal gaps (>= SIGNAL_GAP_S)
+  let runStart = 0;
   for (let i = 1; i < sorted.length; i++) {
-    const loc = sorted[i];
+    const prev = sorted[i - 1]!;
+    const loc = sorted[i]!;
     if (loc.tst - prev.tst >= SIGNAL_GAP_S) {
-      closeForSignalGap(mode, prev, stops, trips);
+      segmentRun(sorted.slice(runStart, i), stops, trips);
       buildGap(prev, loc, gaps);
-      mode = {
-        kind: "stop",
-        data: {
-          points: [loc],
-          centroid: { lat: loc.lat, lon: loc.lon },
-          arriveTst: loc.tst,
-        },
-      };
-      outsideBuffer = [];
-      enterBuffer = [];
-      prev = loc;
-      continue;
+      runStart = i;
     }
-
-    if (mode.kind === "trip") {
-      const activeTrip = mode.data;
-      enterBuffer.push(loc);
-      if (enterBuffer.length >= TRAVEL_DEBOUNCE_POINTS) {
-        const c = weightedCentroid(
-          enterBuffer.map((p) => ({
-            lat: p.lat,
-            lon: p.lon,
-            acc: p.acc,
-          })),
-        );
-        const clustered = enterBuffer.every(
-          (p) => distToCentroid(p, c) <= STOP_RADIUS_M,
-        );
-        if (clustered) {
-          // End the trip at the arrival fix (enterBuffer[0]) so trip.endTst === stop.arriveTst
-          // and the trip never overlaps the subsequent stop's dwell window.
-          const arrival = enterBuffer[0]!;
-          activeTrip.points.push(arrival);
-          const finished = finalizeTrip(activeTrip, arrival.tst);
-          if (finished) trips.push(finished);
-          mode = {
-            kind: "stop",
-            data: {
-              points: [...enterBuffer],
-              centroid: c,
-              arriveTst: arrival.tst,
-            },
-          };
-          enterBuffer = [];
-          prev = loc;
-          continue;
-        }
-        // Slide by 1 so every consecutive pair of fixes is tested for stop clustering.
-        activeTrip.points.push(enterBuffer.shift()!);
-      }
-      prev = loc;
-      continue;
-    }
-
-    const activeStop = mode.data;
-    const d = distToCentroid(loc, activeStop.centroid);
-    if (d <= STOP_RADIUS_M) {
-      outsideBuffer = [];
-      activeStop.points.push(loc);
-      refreshCentroid(activeStop);
-    } else {
-      outsideBuffer.push(loc);
-      if (outsideBuffer.length >= TRAVEL_DEBOUNCE_POINTS) {
-        const emitted = finalizeStop(activeStop);
-        if (emitted) stops.push(emitted);
-        const outCentroid = weightedCentroid(
-          outsideBuffer.map((p) => ({ lat: p.lat, lon: p.lon, acc: p.acc })),
-        );
-        const outMovedM = haversineMeters(
-          activeStop.centroid.lat,
-          activeStop.centroid.lon,
-          outCentroid.lat,
-          outCentroid.lon,
-        );
-        const outClustered =
-          outMovedM > DRIFT_MAX_EXCURSION_M &&
-          outsideBuffer.every(
-            (p) => distToCentroid(p, outCentroid) <= STOP_RADIUS_M,
-          );
-        if (outClustered) {
-          // outsideBuffer is already stationary at a new stop (e.g. two fixes 35 min apart
-          // at the destination). Connect travel to outsideBuffer[0] without overlapping,
-          // and enter the new stop immediately.
-          const arrival = outsideBuffer[0]!;
-          const prevTrip = trips.at(-1);
-          if (!emitted && prevTrip && prevTrip.endTst === activeStop.arriveTst) {
-            // Short pause (< STOP_MIN_DURATION_S) was dropped right after a trip;
-            // extend that trip smoothly through the pause to the new arrival fix.
-            const extendedPts = [
-              ...sorted.filter((p) => p.tst >= prevTrip.startTst && p.tst <= prevTrip.endTst),
-              ...activeStop.points.filter((p) => p.tst > prevTrip.endTst),
-              arrival,
-            ];
-            const extended = finalizeTrip(
-              { points: extendedPts, startTst: prevTrip.startTst },
-              arrival.tst,
-            );
-            if (extended) trips[trips.length - 1] = extended;
-          } else {
-            const depart = activeStop.points[activeStop.points.length - 1]!;
-            const conn = finalizeTrip(
-              { points: [depart, arrival], startTst: depart.tst },
-              arrival.tst,
-            );
-            if (conn) trips.push(conn);
-          }
-          mode = {
-            kind: "stop",
-            data: {
-              points: [...outsideBuffer],
-              centroid: outCentroid,
-              arriveTst: arrival.tst,
-            },
-          };
-          outsideBuffer = [];
-          enterBuffer = [];
-        } else {
-          const tripPoints = [...outsideBuffer];
-          mode = {
-            kind: "trip",
-            data: {
-              points: tripPoints,
-              startTst: tripPoints[0]!.tst,
-            },
-          };
-          outsideBuffer = [];
-          enterBuffer = [];
-        }
-      }
-    }
-
-    prev = loc;
   }
+  segmentRun(sorted.slice(runStart), stops, trips);
 
-  if (mode.kind === "trip") {
-    if (enterBuffer.length) mode.data.points.push(...enterBuffer);
-    const t = finalizeTrip(mode.data);
-    if (t) trips.push(t);
-  } else {
-    emitStop(mode.data);
-  }
-
-  const nowTst =
-    options?.nowTst ?? Math.floor(Date.now() / 1000);
+  const nowTst = options?.nowTst ?? Math.floor(Date.now() / 1000);
   const last = sorted[sorted.length - 1]!;
   if (
     options?.rangeIncludesNow &&
