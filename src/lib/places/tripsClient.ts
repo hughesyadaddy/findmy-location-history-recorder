@@ -3,6 +3,7 @@ import { apiFetch, assertOk } from "@/lib/api/client";
 import { isMockEnabled } from "@/lib/config";
 import { collectTripPoints } from "@/lib/track/transportMode";
 import { guardSparseBikeServer } from "@/lib/track/sparseBikeGuard";
+import { simplifyServerTransport } from "@/lib/track/simpleMode";
 import { isInsideTransitPack, type TransitPackIndex } from "@/lib/track/transitPack";
 import type {
   RecorderLocation,
@@ -224,7 +225,12 @@ async function classifyBatch(
       collectTripPoints(trip, locations),
       pack,
     );
-    const finalTransport = guarded ?? merged;
+    const finalTransport = simplifyServerTransport(
+      guarded ?? merged,
+      trip.transport,
+      collectTripPoints(trip, locations),
+      pack,
+    );
     memoryCache.set(trip.id, finalTransport);
     out[trip.id] = finalTransport;
   }

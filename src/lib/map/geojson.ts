@@ -108,7 +108,12 @@ export function buildStopsGeoJson(
       placeNames[stop.id] ?? stop.placeLabel ?? "";
     const selected = stop.id === selectedId;
     const hovered = stop.id === hoveredId;
-    const pillLabel = formatStopPillLabel(placeName, dwellS);
+    const pillLabel = formatStopPillLabel(
+      placeName,
+      dwellS,
+      stop.arriveTst,
+      stop.leaveTst,
+    );
     return {
       type: "Feature",
       properties: {

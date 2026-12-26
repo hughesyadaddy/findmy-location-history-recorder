@@ -91,6 +91,7 @@ import { analyzeTrack as analyzeTrackBase } from "./hotspots";
 import type { SegmentOptions } from "./segment";
 import type { TransitPackIndex } from "./transitPack";
 import { collectTripPoints } from "./transportMode";
+import { simplifyTripsTransport } from "./simpleMode";
 import { guardSparseBikeLocal } from "./sparseBikeGuard";
 
 export interface AnalyzeTrackOptions extends SegmentOptions {
@@ -112,7 +113,7 @@ export function analyzeTrack(
   if (!transitPack) {
     return {
       ...analysis,
-      trips: analysis.trips.map((trip) =>
+      trips: simplifyTripsTransport(analysis.trips.map((trip) =>
         guardSparseBikeLocal(
           trip,
           collectTripPoints(trip, filtered),
@@ -121,16 +122,16 @@ export function analyzeTrack(
           ),
           null,
         ),
-      ),
+      ), filtered, null),
     };
   }
   return {
     ...analysis,
-    trips: enrichTripsWithGeoTransport(
+    trips: simplifyTripsTransport(enrichTripsWithGeoTransport(
       analysis.trips,
       filtered,
       analysis.gaps,
       transitPack,
-    ),
+    ), filtered, transitPack),
   };
 }

@@ -141,7 +141,7 @@ describe("buildStopsGeoJson", () => {
     expect(s2?.properties?.placeName).toBe("Office");
     expect(s1?.properties?.bubbleRadius).toBeGreaterThan(0);
     expect(s1?.properties?.dwellS).toBe(3600);
-    expect(s1?.properties?.pillLabel).toBe("Cafe · 1h");
+    expect(s1?.properties?.pillLabel).toBe("Cafe · 1h · Dec 31");
     expect(s1?.properties?.dwellHeat).toBe(dwellHeatWeightFromSeconds(3600));
   });
 });

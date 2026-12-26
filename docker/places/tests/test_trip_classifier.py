@@ -75,7 +75,7 @@ def _way_line(
     }
 
 
-def test_wrong_way_oneway_bike_13kmh():
+def test_wrong_way_oneway_13kmh_is_driving():
     lat = 40.7500
     lon0 = -73.9850
     # Travel west along the street while OSM marks traffic east-only.
@@ -97,12 +97,11 @@ def test_wrong_way_oneway_bike_13kmh():
         "inNycPack": True,
     }
     out = build_inference(trip, points, evidence)
-    assert out["mode"] == "bike"
-    assert out["confidence"] in ("high", "medium")
-    assert "Wrong-way on one-way street" in out["signals"]
+    # Cycling is never auto-detected; a road trip is Driving.
+    assert out["mode"] == "car"
 
 
-def test_park_path_15kmh_bike():
+def test_park_path_15kmh_not_bike():
     lat = 40.7300
     lon0 = -73.9900
     points, distance_m, duration_s = _march_points(
@@ -112,8 +111,8 @@ def test_park_path_15kmh_bike():
     evidence = {"ways": [line], "nodes": []}
     trip = {"distanceM": distance_m, "durationS": duration_s, "inNycPack": True}
     out = build_inference(trip, points, evidence)
-    assert out["mode"] == "bike"
-    assert "Near a bike lane or path" in out["signals"]
+    # Cycling is never auto-detected, even along a path.
+    assert out["mode"] != "bike"
 
 
 def test_mixed_fast_segment_not_walk():
@@ -674,3 +673,45 @@ def test_sparse_chord_crossing_oneway_not_bike():
     out = build_inference(trip, points, evidence)
     assert "Wrong-way on one-way street" not in out["signals"]
     assert out["mode"] != "bike"
+
+
+def test_never_returns_cycling_for_moderate_speed_without_map_data():
+    lat = 40.7300
+    lon0 = -73.9900
+    points, distance_m, duration_s = _march_points(
+        lat, lon0, bearing_deg=90.0, steps=6, step_m=350.0, speed_kmh=15.0,
+    )
+    trip = {"distanceM": distance_m, "durationS": duration_s, "inNycPack": True}
+    out = build_inference(trip, points, {"ways": [], "nodes": []})
+    assert out["mode"] != "bike"
+    assert out["label"] != "Cycling"
+
+
+def test_local_cycling_guess_is_reported_as_driving():
+    lat = 40.7300
+    lon0 = -73.9900
+    points, distance_m, duration_s = _march_points(
+        lat, lon0, bearing_deg=90.0, steps=6, step_m=350.0, speed_kmh=15.0,
+    )
+    trip = {
+        "distanceM": distance_m,
+        "durationS": duration_s,
+        "inNycPack": True,
+        "localMode": "bike",
+        "localConfidence": "high",
+    }
+    out = build_inference(trip, points, {"ways": [], "nodes": []})
+    assert out["mode"] == "car"
+
+
+def test_cache_key_is_versioned_so_old_cycling_results_are_ignored():
+    from app.trip_classifier import corridor_cache_key
+    import hashlib
+    pts = [{"lat": 40.73, "lon": -73.99}, {"lat": 40.74, "lon": -73.98}]
+    sample = []
+    for p in pts:
+        sample.append(f"{round(p['lat'], 3):.3f},{round(p['lon'], 3):.3f}")
+    sample.append("e:40.730,-73.990")
+    sample.append("x:40.740,-73.980")
+    old = hashlib.sha256(("|".join(sample) + "|nyc=True").encode()).hexdigest()[:32]
+    assert corridor_cache_key(pts, True) != old
