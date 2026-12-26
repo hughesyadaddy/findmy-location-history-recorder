@@ -8,14 +8,22 @@ const SELECTED_TRIP_DEDUPE_M = 15;
  * Only shown while a trip is selected (so the route can be vetted against the real
  * pings); with no trip selected the history map stays clean.
  */
+type TripOrTrips = TripSegment | readonly TripSegment[] | null;
+
+function asTrips(t: TripOrTrips): readonly TripSegment[] {
+  if (!t) return [];
+  return Array.isArray(t) ? t : [t as TripSegment];
+}
+
 export function selectPingAvatarPoints(
   locations: readonly RecorderLocation[],
-  selectedTrip: TripSegment | null,
+  selectedTrip: TripOrTrips,
 ): RecorderLocation[] {
-  if (!selectedTrip || !locations.length) return [];
+  const trips = asTrips(selectedTrip);
+  if (!trips.length || !locations.length) return [];
   const sorted = [...locations].sort((a, b) => a.tst - b.tst);
-  const inTrip = sorted.filter(
-    (p) => p.tst >= selectedTrip.startTst && p.tst <= selectedTrip.endTst,
+  const inTrip = sorted.filter((p) =>
+    trips.some((t) => p.tst >= t.startTst && p.tst <= t.endTst),
   );
   const picked: RecorderLocation[] = [];
   for (const p of inTrip) {
@@ -33,10 +41,11 @@ export function selectPingAvatarPoints(
  */
 export function selectBreadcrumbPoints(
   locations: readonly RecorderLocation[],
-  selectedTrip: TripSegment | null,
+  selectedTrip: TripOrTrips,
 ): RecorderLocation[] {
-  if (!selectedTrip) return [];
-  return locations.filter(
-    (p) => p.tst >= selectedTrip.startTst && p.tst <= selectedTrip.endTst,
+  const trips = asTrips(selectedTrip);
+  if (!trips.length) return [];
+  return locations.filter((p) =>
+    trips.some((t) => p.tst >= t.startTst && p.tst <= t.endTst),
   );
 }

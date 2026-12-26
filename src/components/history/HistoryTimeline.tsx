@@ -18,6 +18,7 @@ import type {
 import { InlinePlaceName } from "@/components/history/InlinePlaceName";
 import { hotspotForStop } from "./geoMatch";
 import { TravelBubble } from "./TravelBubble";
+import { StopSelectionContext } from "./SelectionContext";
 
 type TimelineRow =
   | { kind: "stop"; stop: StopSegment }
@@ -262,6 +263,16 @@ export function HistoryTimeline({
                   ) : null}
                 </div>
               </button>
+              {selected ? (
+                <StopSelectionContext
+                  stop={stop}
+                  stops={analysis.stops}
+                  trips={analysis.trips}
+                  gaps={analysis.gaps}
+                  stopPlaces={stopPlaces}
+                  onSelect={onSelect}
+                />
+              ) : null}
               {onFixStop ? (
                 <button
                   type="button"

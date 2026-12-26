@@ -575,7 +575,21 @@ export function TrackerApp() {
       return;
     }
     const stop = analysis.stops.find((s) => s.id === urlState.selectedId);
-    if (stop) mapRef.current?.flyToStop(stop.lat, stop.lon);
+    // Frame the stop together with the trips that arrived and left.
+    if (stop) mapRef.current?.flyToStopContext(stop.id);
+  }, [analysis, urlState.selectedId]);
+
+  // Clearing a selection returns to the full overview of the range.
+  const hadSelectionRef = useRef(false);
+  useEffect(() => {
+    if (urlState.selectedId) {
+      hadSelectionRef.current = true;
+      return;
+    }
+    if (hadSelectionRef.current) {
+      hadSelectionRef.current = false;
+      if (analysis) mapRef.current?.fitHistory();
+    }
   }, [analysis, urlState.selectedId]);
 
   useEffect(() => {

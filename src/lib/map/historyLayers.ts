@@ -278,7 +278,8 @@ function addHistoryLayers(
         "circle-color": colors.seaGlass,
         "circle-stroke-width": 2,
         "circle-stroke-color": colors.markerStroke,
-        "circle-opacity": 0.94,
+        "circle-opacity": ["case", ["==", ["get", "dimmed"], true], 0.3, 0.94],
+        "circle-stroke-opacity": ["case", ["==", ["get", "dimmed"], true], 0.35, 1],
       },
     });
     map.addLayer({
@@ -289,6 +290,7 @@ function addHistoryLayers(
         "any",
         ["==", ["get", "selected"], true],
         ["==", ["get", "hovered"], true],
+        ["==", ["get", "related"], true],
       ],
       paint: {
         "circle-radius": ["+", ["get", "bubbleRadius"], 6],
@@ -318,6 +320,7 @@ function addHistoryLayers(
         "text-halo-color": colors.pillHalo,
         "text-halo-width": 2,
         "text-halo-blur": 0.5,
+        "text-opacity": ["case", ["==", ["get", "dimmed"], true], 0.35, 1],
       },
     });
   }
