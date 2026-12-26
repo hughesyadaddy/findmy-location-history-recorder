@@ -200,15 +200,16 @@ function matchCitibike(
   points: RecorderLocation[],
   pack: TransitPackIndex,
 ): GeoTransportOverlay | null {
-  if (points.length < 2) return null;
+  if (points.length < 4) return null;
   const start = points[0]!;
   const end = points.at(-1)!;
-  const startDocks = nearestCitibikeDocks(start.lat, start.lon, pack, 1, CITIBIKE_DOCK_M);
-  const endDocks = nearestCitibikeDocks(end.lat, end.lon, pack, 1, CITIBIKE_DOCK_M);
+  if (haversineMeters(start.lat, start.lon, end.lat, end.lon) < 300) return null;
+  const startDocks = nearestCitibikeDocks(start.lat, start.lon, pack, 1, 65);
+  const endDocks = nearestCitibikeDocks(end.lat, end.lon, pack, 1, 65);
   if (startDocks.length === 0 || endDocks.length === 0) return null;
   const sd = startDocks[0]!;
   const ed = endDocks[0]!;
-  if (haversineMeters(sd.lat, sd.lon, ed.lat, ed.lon) < 80) return null;
+  if (haversineMeters(sd.lat, sd.lon, ed.lat, ed.lon) < 250) return null;
 
   const avg = avgSpeedKmh(points);
   const max = maxSpeedKmh(points);

@@ -302,3 +302,41 @@ html[data-theme="dark"] .fmt-category-pill-icon {
   border: 1px solid var(--c2-border);
   box-shadow: 0 6px 18px rgb(11 26 48 / 0.18);
 }
+/* Small circular face badge tagging each recorded Find My ping along the track */
+.fmt-ping-avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  overflow: hidden;
+  border: 1.5px solid var(--c2-paper, #f8fafc);
+  background: var(--c2-panel-strong, #0f172a);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 120ms ease;
+}
+.fmt-ping-avatar[data-selected-trip="true"] {
+  width: 22px;
+  height: 22px;
+  border-width: 2px;
+  border-color: var(--c2-amber, #f59e0b);
+}
+.fmt-ping-avatar:hover {
+  transform: scale(1.22);
+  z-index: 20;
+}
+.fmt-ping-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.fmt-ping-avatar span {
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--c2-paper, #f8fafc);
+}

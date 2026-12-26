@@ -68,7 +68,10 @@ const BIKE_MAX_JUMP_M = 1500;
 const BIKE_MIN_POINTS = 4;
 const BIKE_MIN_POINTS_PER_KM = 0.8;
 
-const CITIBIKE_DOCK_M = 130;
+const CITIBIKE_DOCK_M = 65;
+const CITIBIKE_MIN_DISPLACEMENT_M = 300;
+const CITIBIKE_MIN_DOCK_SEP_M = 250;
+const CITIBIKE_MAX_JUMP_M = 900;
 const CITIBIKE_MIN_KMH = 7;
 const CITIBIKE_MAX_KMH = 28;
 const CITIBIKE_MAX_PEAK_KMH = 38;
@@ -392,20 +395,34 @@ function matchBikeLeg(
     points.filter((p) => minDistanceToSubwayTracksM(p.lat, p.lon, pack) <= 80).length /
     points.length;
 
-  // 1. Citi Bike dock-to-dock match (must not be sparse jumps)
+  // 1. Citi Bike dock-to-dock match (must be real point-to-point cycling, not sparse
+  //    taxi/car jumps or stationary Home->Home loops near neighborhood docks)
+  const trimmedFull = trimStationaryEnds(fullPoints);
+  const fullM = legMetrics(trimmedFull);
   const start = fullPoints[0]!;
   const end = fullPoints.at(-1)!;
+  const displacementM = haversineMeters(start.lat, start.lon, end.lat, end.lon);
   const startDock = nearestCitibikeDocks(start.lat, start.lon, pack, 1, CITIBIKE_DOCK_M)[0];
   const endDock = nearestCitibikeDocks(end.lat, end.lon, pack, 1, CITIBIKE_DOCK_M)[0];
+  const dockSepM =
+    startDock && endDock
+      ? haversineMeters(startDock.lat, startDock.lon, endDock.lat, endDock.lon)
+      : 0;
   if (
     startDock &&
     endDock &&
-    (startDock.lat !== endDock.lat || startDock.lon !== endDock.lon) &&
+    displacementM >= CITIBIKE_MIN_DISPLACEMENT_M &&
+    dockSepM >= CITIBIKE_MIN_DOCK_SEP_M &&
+    points.length >= BIKE_MIN_POINTS &&
     avgSpeedKmh >= CITIBIKE_MIN_KMH &&
     avgSpeedKmh <= CITIBIKE_MAX_KMH &&
     maxSpeedKmh <= CITIBIKE_MAX_PEAK_KMH &&
-    maxGapS <= 8 * 60 &&
-    maxJumpM < BIKE_MAX_JUMP_M
+    fullM.avgSpeedKmh >= CITIBIKE_MIN_KMH &&
+    fullM.avgSpeedKmh <= CITIBIKE_MAX_KMH &&
+    fullM.maxSpeedKmh <= CITIBIKE_MAX_PEAK_KMH &&
+    maxGapS <= 6 * 60 &&
+    maxJumpM <= CITIBIKE_MAX_JUMP_M &&
+    onSubwayRatio < 0.75
   ) {
     return {
       mode: "bike",
@@ -423,28 +440,9 @@ function matchBikeLeg(
     };
   }
 
-  // 2. Sustained street / bike-path cycling (9–25 km/h, dense steady GPS, no rail pattern)
-  if (
-    points.length >= BIKE_MIN_POINTS &&
-    distanceM >= BIKE_MIN_DISTANCE_M &&
-    distanceM <= BIKE_MAX_DISTANCE_M &&
-    avgSpeedKmh >= BIKE_MIN_AVG_KMH &&
-    avgSpeedKmh <= BIKE_MAX_AVG_KMH &&
-    maxSpeedKmh <= BIKE_MAX_SEG_KMH &&
-    maxGapS <= BIKE_MAX_GAP_S &&
-    maxJumpM < BIKE_MAX_JUMP_M &&
-    degradedAccRatio < 0.35 &&
-    pointsPerKm >= BIKE_MIN_POINTS_PER_KM &&
-    onSubwayRatio < 0.75
-  ) {
-    return {
-      mode: "bike",
-      label: "Cycling",
-      confidence: points.length >= 6 ? "high" : "medium",
-      reason: `Sustained surface pace · ${mphStr(avgSpeedKmh)} avg`,
-      source: "geo-local",
-    };
-  }
+  // Do not infer Cycling from speed alone (9–25 km/h overlaps normal NYC car traffic).
+  // Cycling requires positive evidence (verified Citi Bike dock-to-dock here, or OSM bike-path
+  // alignment from the server classifier).
 
   return null;
 }

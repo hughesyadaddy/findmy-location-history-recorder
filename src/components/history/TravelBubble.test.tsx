@@ -205,7 +205,8 @@ describe("TravelBubble", () => {
     expect(screen.getByTestId("subway-line-pill-row")).toBeTruthy();
     expect(screen.getByText("7")).toBeTruthy();
     expect(screen.getByText("E")).toBeTruthy();
-    expect(screen.getByText(/at Court Sq/)).toBeTruthy();
+    expect(screen.getByText(/Transfer at Court Sq/)).toBeTruthy();
+    expect(screen.getByText(/Estimated subway line/i)).toBeTruthy();
     expect(screen.getByTestId("citibike-badge")).toBeTruthy();
     expect(screen.getByText(/Citi Bike docks/)).toBeTruthy();
   });

@@ -235,16 +235,29 @@ def _analyze_evidence(
     stations = [n for n in nodes if _is_transit_station(n.get("tags") or {})]
 
     wrong_way_oneway_count = 0
-    for a, b, _dm, _dt in _iter_clean_segments(points):
-        mid_lat = (float(a["lat"]) + float(b["lat"])) / 2
-        mid_lon = (float(a["lon"]) + float(b["lon"])) / 2
-        move_bearing = bearing_deg(float(a["lat"]), float(a["lon"]), float(b["lat"]), float(b["lon"]))
+    for a, b, dm, dt in _iter_clean_segments(points):
+        # Sparse Find My chords (> 500 m or > 3 min apart) cut across parallel/perpendicular
+        # one-way streets; only judge wrong-way travel when BOTH endpoints sit on the same
+        # one-way street over a short segment.
+        if dm > 500 or dt > 180:
+            continue
+        a_lat, a_lon = float(a["lat"]), float(a["lon"])
+        b_lat, b_lon = float(b["lat"]), float(b["lon"])
+        mid_lat = (a_lat + b_lat) / 2
+        mid_lon = (a_lon + b_lon) / 2
+        move_bearing = bearing_deg(a_lat, a_lon, b_lat, b_lon)
         for way in oneway_ways:
             coords = way.get("coords") or []
             if len(coords) < 2:
                 continue
-            dist, seg_i, _t = _nearest_on_polyline(mid_lat, mid_lon, coords)
-            if dist > ONEWAY_SNAP_M:
+            dist_a, _, _ = _nearest_on_polyline(a_lat, a_lon, coords)
+            if dist_a > ONEWAY_SNAP_M:
+                continue
+            dist_b, _, _ = _nearest_on_polyline(b_lat, b_lon, coords)
+            if dist_b > ONEWAY_SNAP_M:
+                continue
+            dist_mid, seg_i, _t = _nearest_on_polyline(mid_lat, mid_lon, coords)
+            if dist_mid > ONEWAY_SNAP_M:
                 continue
             tags = way.get("tags") or {}
             ow = _is_oneway(tags)
@@ -340,7 +353,7 @@ def build_inference(
     confidence = "low"
     reason = ""
 
-    if stats["wrong_way_oneway_count"] > 0 and 7 <= avg_kmh <= 28:
+    if stats["wrong_way_oneway_count"] >= 2 and 7 <= avg_kmh <= 28:
         mode = "bike"
         confidence = "high" if stats["wrong_way_oneway_count"] >= 2 else "medium"
         signals.append("Wrong-way on one-way street")

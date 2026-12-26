@@ -62,3 +62,40 @@ export const PLACE_CATEGORIES = PLACE_CATEGORY_META.map(({ value, label }) => ({
   value,
   label,
 }));
+const NAME_CATEGORY_PATTERNS: readonly [RegExp, PlaceCategory][] = [
+  [/\bhome\b/i, "home"],
+  [/\bwork\b/i, "work"],
+  [/('s\s+(pad|place|apt|apartment|house|crib|spot)|\b(pad|apt|apartment|house|residence|condo)\b)/i, "residential"],
+  [/\b(gym|fitness|equinox|crossfit|pilates|yoga|barry'?s|soulcycle|planet fitness)\b/i, "gym"],
+  [/\b(cafe|coffee|bakery|starbucks|dunkin|espresso|tea)\b/i, "cafe"],
+  [/\b(bar|pub|tavern|brewery|lounge|cocktail|club)\b/i, "bar"],
+  [/\b(restaurant|pizza|sushi|burger|taco|deli|diner|bistro|grill|kitchen|steakhouse|ramen)\b/i, "restaurant"],
+  [/\b(grocery|market|supermarket|trader joe|whole foods|wegmans|costco)\b/i, "grocery"],
+  [/\b(park|garden|beach|trail)\b/i, "park"],
+  [/\b(hotel|inn|resort|motel|marriott|hilton|hyatt)\b/i, "hotel"],
+  [/\b(church|chapel|synagogue|mosque|temple|cathedral)\b/i, "church"],
+  [/\b(school|college|university|campus|academy)\b/i, "school"],
+  [/\b(hospital|clinic|medical|doctor|dentist|pharmacy|urgent care|er)\b/i, "hospital"],
+  [/\b(office|hq|headquarters|studio)\b/i, "office"],
+  [/\b(station|airport|terminal|subway|depot)\b/i, "transit"],
+  [/\b(gas|shell|exxon|chevron|bp|mobil)\b/i, "gas"],
+  [/\b(mall|shop|store|target|walmart|boutique)\b/i, "shopping"],
+];
+
+/**
+ * Pick a sensible category when a user renames a stop so a custom personal label
+ * (e.g. "Sergio's Pad") never inherits a bogus nearby auto-geocoded category like Medical.
+ */
+export function inferCategoryForPlaceName(
+  name: string,
+  existing?: { category?: PlaceCategory; source?: string } | null,
+): PlaceCategory {
+  const trimmed = name.trim();
+  for (const [pattern, cat] of NAME_CATEGORY_PATTERNS) {
+    if (pattern.test(trimmed)) return cat;
+  }
+  if (existing?.source === "override" && existing.category) {
+    return existing.category;
+  }
+  return "place";
+}

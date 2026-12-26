@@ -9,6 +9,7 @@ import { BottomSheet } from "@/components/layout/BottomSheet";
 import { FloatingPanel } from "@/components/layout/FloatingPanel";
 import { TrackerMap } from "@/components/map/TrackerMap";
 import { PeopleList } from "@/components/people/PeopleList";
+import { inferCategoryForPlaceName } from "@/components/history/categoryMeta";
 import { ProfileCard } from "@/components/people/ProfileCard";
 import { AuthExpiredBanner } from "@/components/ui/AuthExpiredBanner";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -642,7 +643,7 @@ export function TrackerApp() {
       if (!trimmed) return;
       const { user } = parseDeviceKey(selectedKey);
       const existing = stopPlaces[stop.id];
-      const category = existing?.category ?? "place";
+      const category = inferCategoryForPlaceName(trimmed, existing);
       const optimistic: StopPlaceResult = {
         name: trimmed,
         category,

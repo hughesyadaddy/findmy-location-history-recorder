@@ -173,3 +173,49 @@ describe("signal gaps", () => {
     }
   });
 });
+describe("zero trip/stop overlap & sliding-window stop detection", () => {
+  it("ends a trip at the arrival fix so trip.endTst never overlaps the next stop", () => {
+    const t0 = 1_798_180_000;
+    const points: RecorderLocation[] = [
+      loc(t0, 40.74, -73.92, 10),
+      loc(t0 + 900, 40.74, -73.92, 10),
+      loc(t0 + 1020, 40.745, -73.92, 10),
+      loc(t0 + 1140, 40.752, -73.92, 10),
+      loc(t0 + 1260, 40.760, -73.92, 10), // arrival at destination
+      loc(t0 + 4920, 40.760, -73.92, 10), // 61 min later stationary heartbeat
+    ];
+    const { stops, trips } = segmentLocations(points);
+    expect(stops).toHaveLength(2);
+    expect(trips).toHaveLength(1);
+    expect(trips[0]!.endTst).toBe(t0 + 1260);
+    expect(stops[1]!.arriveTst).toBe(t0 + 1260);
+    expect(trips[0]!.endTst).toBeLessThanOrEqual(stops[1]!.arriveTst);
+  });
+
+  it("detects a 2-fix 60-minute stay even when it falls across an odd pair boundary", () => {
+    const t0 = 1_798_180_000;
+    const points: RecorderLocation[] = [
+      loc(t0, 40.740, -73.920, 10),
+      loc(t0 + 1000, 40.740, -73.920, 10),
+      loc(t0 + 1120, 40.745, -73.920, 10), // out 1
+      loc(t0 + 1240, 40.752, -73.920, 10), // out 2
+      loc(t0 + 1360, 40.758, -73.920, 10), // odd index before destination
+      loc(t0 + 1500, 40.766, -73.920, 10), // arrive at Place A
+      loc(t0 + 5100, 40.766, -73.920, 10), // 60 min later still at Place A
+      loc(t0 + 5300, 40.755, -73.920, 10), // heading back 1
+      loc(t0 + 5400, 40.748, -73.920, 10), // heading back 2
+      loc(t0 + 5500, 40.740, -73.920, 10), // arrive back at Home
+      loc(t0 + 9100, 40.740, -73.920, 10), // 60 min later at Home
+    ];
+    const { stops, trips } = segmentLocations(points);
+    expect(stops).toHaveLength(3);
+    expect(stops[1]!.arriveTst).toBe(t0 + 1500);
+    expect(stops[1]!.leaveTst).toBe(t0 + 5100);
+    expect(trips).toHaveLength(2);
+    for (const t of trips) {
+      for (const s of stops) {
+        expect(t.endTst <= s.arriveTst || t.startTst >= s.leaveTst).toBe(true);
+      }
+    }
+  });
+});

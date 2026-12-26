@@ -192,15 +192,20 @@ export function TravelBubble({
 
           {subwayLegs.length > 0 ? (
             <div className="mt-2 space-y-1">
-              <SubwayLinePillRow legs={subwayLegs} />
-              {transferCaption ? (
-                <p className="text-[10px] font-medium text-[var(--c2-lead)]">
-                  {transferCaption}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <SubwayLinePillRow legs={subwayLegs} />
+                <span className="text-[9px] font-medium uppercase tracking-wide text-[var(--c2-muted)]">
+                  {mode === "train" ? "Estimated rail line" : "Estimated subway line"}
+                </span>
+              </div>
+              {subwayStationsCaption ? (
+                <p className="truncate text-[11px] font-medium text-[var(--c2-lead)]">
+                  {subwayStationsCaption}
                 </p>
               ) : null}
-              {subwayStationsCaption ? (
+              {transferCaption ? (
                 <p className="truncate text-[10px] text-[var(--c2-muted)]">
-                  {subwayStationsCaption}
+                  {transferCaption}
                 </p>
               ) : null}
             </div>

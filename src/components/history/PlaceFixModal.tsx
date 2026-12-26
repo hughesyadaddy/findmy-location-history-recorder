@@ -3,7 +3,7 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CategoryPill } from "@/components/ui/CategoryPill";
-import { PLACE_CATEGORIES } from "@/components/history/categoryMeta";
+import { PLACE_CATEGORIES, inferCategoryForPlaceName } from "@/components/history/categoryMeta";
 import type {
   NearbyPlace,
   PlaceCategory,
@@ -38,6 +38,7 @@ function PlaceFixModalPanel({
 }: PlaceFixModalExtras) {
   const [customName, setCustomName] = useState(initial?.name ?? "");
   const [category, setCategory] = useState<PlaceCategory>(initial?.category ?? "place");
+  const [categoryTouched, setCategoryTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -89,7 +90,10 @@ function PlaceFixModalPanel({
   const saveCustom = () => {
     const name = customName.trim();
     if (!name) return;
-    void run(buildRequest(name, category));
+    const finalCat = categoryTouched
+      ? category
+      : inferCategoryForPlaceName(name, initial);
+    void run(buildRequest(name, finalCat));
   };
 
   const clearOverride = () => {
@@ -180,7 +184,10 @@ function PlaceFixModalPanel({
             <select
               className="c2-input mt-2 text-base"
               value={category}
-              onChange={(e) => setCategory(e.target.value as PlaceCategory)}
+              onChange={(e) => {
+                setCategory(e.target.value as PlaceCategory);
+                setCategoryTouched(true);
+              }}
             >
               {PLACE_CATEGORIES.map((c) => (
                 <option key={c.value} value={c.value}>

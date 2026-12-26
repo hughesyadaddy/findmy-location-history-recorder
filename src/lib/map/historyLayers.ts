@@ -259,11 +259,11 @@ function addHistoryLayers(
       type: "circle",
       source: SOURCE.breadcrumbs,
       paint: {
-        "circle-radius": 3,
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 4, 14, 5.5, 16, 6.5],
         "circle-color": colors.seaGlass,
-        "circle-stroke-width": 1,
+        "circle-stroke-width": 1.6,
         "circle-stroke-color": colors.markerStroke,
-        "circle-opacity": 0.82,
+        "circle-opacity": 0.96,
       },
     });
   }
