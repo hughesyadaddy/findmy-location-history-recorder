@@ -13,7 +13,6 @@ import {
   distanceToPolylineM,
   isInsideNycMetro,
   isInsideTransitPack,
-  nearestCitibikeDocks,
   nearestCommuterStations,
   type CommuterBranch,
   type TransitPackIndex,
@@ -57,10 +56,6 @@ function withGeoOverlay(
   };
 }
 
-const CITIBIKE_DOCK_M = 65;
-const CITIBIKE_MIN_KMH = 7;
-const CITIBIKE_MAX_KMH = 28;
-const CITIBIKE_MAX_PEAK_KMH = 38;
 
 export interface TripGeoInput {
   trip: TripSegment;
@@ -76,17 +71,6 @@ function avgSpeedKmh(points: RecorderLocation[]): number {
   return distanceM / 1000 / (durationS / 3600);
 }
 
-function maxSpeedKmh(points: RecorderLocation[]): number {
-  let max = 0;
-  for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1]!;
-    const b = points[i]!;
-    const dt = Math.max(1, b.tst - a.tst);
-    const d = haversineMeters(a.lat, a.lon, b.lat, b.lon);
-    max = Math.max(max, (d / 1000) / (dt / 3600));
-  }
-  return max;
-}
 
 function nearAirport(
   lat: number,
@@ -196,36 +180,6 @@ function matchCommuterRail(
   };
 }
 
-function matchCitibike(
-  points: RecorderLocation[],
-  pack: TransitPackIndex,
-): GeoTransportOverlay | null {
-  if (points.length < 4) return null;
-  const start = points[0]!;
-  const end = points.at(-1)!;
-  if (haversineMeters(start.lat, start.lon, end.lat, end.lon) < 300) return null;
-  const startDocks = nearestCitibikeDocks(start.lat, start.lon, pack, 1, CITIBIKE_DOCK_M);
-  const endDocks = nearestCitibikeDocks(end.lat, end.lon, pack, 1, CITIBIKE_DOCK_M);
-  if (startDocks.length === 0 || endDocks.length === 0) return null;
-  const sd = startDocks[0]!;
-  const ed = endDocks[0]!;
-  if (haversineMeters(sd.lat, sd.lon, ed.lat, ed.lon) < 250) return null;
-
-  const avg = avgSpeedKmh(points);
-  const max = maxSpeedKmh(points);
-  if (avg < CITIBIKE_MIN_KMH || avg > CITIBIKE_MAX_KMH) return null;
-  if (max > CITIBIKE_MAX_PEAK_KMH) return null;
-
-  const jittery = points.filter((p) => (p.acc ?? 30) > 80).length > points.length / 2;
-  if (jittery) return null;
-
-  return {
-    mode: "bike",
-    subtype: "citibike",
-    confidence: "high",
-    reason: "Citi Bike dock to dock",
-  };
-}
 
 export function classifyTripGeo(input: TripGeoInput): TransportInference {
   const { trip, points, gaps, pack } = input;
@@ -284,10 +238,7 @@ export function classifyTripGeo(input: TripGeoInput): TransportInference {
       );
     }
 
-    const bike = matchCitibike(points, pack);
-    if (bike) {
-      return withGeoOverlay(tripWithDuration, points, bike, kinOpts);
-    }
+    // Do not guess Cycling from Citi Bike dock proximity; road trips default to Driving.
 
     const commuter = matchCommuterRail(points, pack);
     if (commuter) {

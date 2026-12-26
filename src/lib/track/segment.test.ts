@@ -218,4 +218,44 @@ describe("zero trip/stop overlap & sliding-window stop detection", () => {
       }
     }
   });
+
+  it("captures a sparse-fix stay (>=3 min observed followed by a long quiet window nearby)", () => {
+    const t0 = 1_798_200_000;
+    const points: RecorderLocation[] = [
+      loc(t0, 40.700, -73.950, 10),
+      loc(t0 + 1800, 40.700, -73.950, 10), // Home
+      loc(t0 + 2100, 40.715, -73.950, 10), // en route
+      loc(t0 + 2700, 40.735, -73.950, 10), // arrive destination
+      loc(t0 + 2760, 40.7352, -73.9501, 10),
+      loc(t0 + 3085, 40.7351, -73.9502, 10), // 6.4 min observed
+      loc(t0 + 5110, 40.7330, -73.9500, 10), // 33.7 min later, ~230 m away leaving
+      loc(t0 + 5600, 40.715, -73.950, 10), // heading home
+      loc(t0 + 6100, 40.700, -73.950, 10), // back Home
+      loc(t0 + 7900, 40.700, -73.950, 10),
+    ];
+    const { stops, trips } = segmentLocations(points);
+    expect(stops).toHaveLength(3);
+    expect(stops[1]!.arriveTst).toBe(t0 + 2700);
+    expect(stops[1]!.leaveTst).toBe(t0 + 3085);
+    expect(trips).toHaveLength(2);
+  });
+
+  it("keeps a commute as one continuous trip across a brief non-stop pause", () => {
+    const t0 = 1_798_220_000;
+    const points: RecorderLocation[] = [
+      loc(t0, 40.700, -73.950, 10),
+      loc(t0 + 1800, 40.700, -73.950, 10), // Stop 1
+      loc(t0 + 2000, 40.715, -73.950, 10),
+      loc(t0 + 2200, 40.725, -73.950, 10), // 1-min red light / transfer pause
+      loc(t0 + 2260, 40.7251, -73.950, 10),
+      loc(t0 + 2500, 40.740, -73.950, 10),
+      loc(t0 + 2800, 40.755, -73.950, 10), // Stop 2
+      loc(t0 + 4600, 40.755, -73.950, 10),
+    ];
+    const { stops, trips } = segmentLocations(points);
+    expect(stops).toHaveLength(2);
+    expect(trips).toHaveLength(1);
+    expect(trips[0]!.startTst).toBe(t0 + 2000);
+    expect(trips[0]!.endTst).toBe(t0 + 2800);
+  });
 });

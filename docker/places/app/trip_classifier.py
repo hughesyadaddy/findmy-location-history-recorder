@@ -131,10 +131,13 @@ def _is_oneway(tags: dict[str, str]) -> str | None:
 
 
 def _is_bikeway(tags: dict[str, str]) -> bool:
+    """Only match dedicated off-road bike paths / greenways, never sidewalks or road bike lanes."""
     hw = _tags_get(tags, "highway")
-    if hw in ("cycleway", "footway", "pedestrian", "path"):
+    if hw == "cycleway":
         return True
-    return bool(tags.get("cycleway"))
+    if hw == "path" and _tags_get(tags, "bicycle") in ("designated", "official"):
+        return True
+    return False
 
 
 def _is_car_road(tags: dict[str, str]) -> bool:
@@ -298,9 +301,9 @@ def _analyze_evidence(
             _nearest_on_polyline(plat, plon, w.get("coords") or [])[0] <= RAIL_SNAP_M
             for w in rail_ways
         )
-        if near_bike:
+        if near_bike and not near_car:
             bikeway_snaps += 1
-        if near_car and not near_bike:
+        if near_car:
             car_snaps += 1
         if near_mwy:
             motorway_snaps += 1
@@ -353,28 +356,13 @@ def build_inference(
     confidence = "low"
     reason = ""
 
-    if stats["wrong_way_oneway_count"] >= 2 and 7 <= avg_kmh <= 28:
+    # Only infer Cycling when dots clearly follow a dedicated off-road bike path / greenway.
+    # Never guess Cycling from one-way streets or slow city speed on roads.
+    if stats["sampled_fixes"] >= 3 and bike_ratio >= 0.60 and 8 <= avg_kmh <= 28:
         mode = "bike"
-        confidence = "high" if stats["wrong_way_oneway_count"] >= 2 else "medium"
-        signals.append("Wrong-way on one-way street")
+        confidence = "high" if bike_ratio >= 0.75 else "medium"
+        signals.append(CHIP_BIKE_PATH)
         reason = signals[0]
-
-    elif bike_ratio >= 0.45:
-        if 7 <= avg_kmh <= 28:
-            mode = "bike"
-            confidence = "high" if bike_ratio >= 0.65 else "medium"
-            signals.append(CHIP_BIKE_PATH)
-            reason = signals[0]
-        elif avg_kmh < 7.5 and metrics["maxSpeedKmh"] <= WALK_MAX_GOOD_SEGMENT_KMH:
-            mode = "walk"
-            confidence = "high" if bike_ratio >= 0.6 else "medium"
-            signals.append(CHIP_BIKE_PATH)
-            reason = CHIP_SLOW_PATH
-        elif avg_kmh < 9 and metrics["maxSpeedKmh"] > WALK_MAX_GOOD_SEGMENT_KMH:
-            mode = "bike"
-            confidence = "low"
-            signals.append(CHIP_BIKE_PATH)
-            reason = "Mixed movement, then slow pace"
 
     elif stats["motorway_snaps"] >= max(2, stats["sampled_fixes"] // 4):
         mode = "car"

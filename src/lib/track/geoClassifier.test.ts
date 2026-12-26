@@ -38,7 +38,7 @@ beforeAll(async () => {
 });
 
 describe("classifyTripGeo", () => {
-  it("classifies Citi Bike dock-to-dock urban ride", () => {
+  it("does not guess Cycling from Citi Bike dock proximity on urban roads", () => {
     const docks = pack.citibike.slice(0, 50);
     let best: [number, number, number, number] | null = null;
     for (let i = 0; i < docks.length; i++) {
@@ -74,8 +74,7 @@ describe("classifyTripGeo", () => {
       gaps: [],
       pack,
     });
-    expect(result.mode).toBe("bike");
-    expect(result.subtype).toBe("citibike");
+    expect(result.mode).not.toBe("bike");
   });
 
   it("classifies LIRR-style commuter rail between stations", () => {
