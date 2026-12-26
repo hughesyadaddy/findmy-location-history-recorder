@@ -454,7 +454,6 @@ export function TrackerMap({
         const stopAvatars = stopAvatarMarkersRef.current;
         stopAvatars.forEach((m) => m.remove());
         stopAvatars.clear();
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshot at teardown
         pingAvatarMarkersRef.current.forEach((m) => m.remove());
         pingAvatarMarkersRef.current = [];
         pingPopupRef.current?.remove();

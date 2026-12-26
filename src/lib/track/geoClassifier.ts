@@ -57,7 +57,7 @@ function withGeoOverlay(
   };
 }
 
-const CITIBIKE_DOCK_M = 130;
+const CITIBIKE_DOCK_M = 65;
 const CITIBIKE_MIN_KMH = 7;
 const CITIBIKE_MAX_KMH = 28;
 const CITIBIKE_MAX_PEAK_KMH = 38;
@@ -204,8 +204,8 @@ function matchCitibike(
   const start = points[0]!;
   const end = points.at(-1)!;
   if (haversineMeters(start.lat, start.lon, end.lat, end.lon) < 300) return null;
-  const startDocks = nearestCitibikeDocks(start.lat, start.lon, pack, 1, 65);
-  const endDocks = nearestCitibikeDocks(end.lat, end.lon, pack, 1, 65);
+  const startDocks = nearestCitibikeDocks(start.lat, start.lon, pack, 1, CITIBIKE_DOCK_M);
+  const endDocks = nearestCitibikeDocks(end.lat, end.lon, pack, 1, CITIBIKE_DOCK_M);
   if (startDocks.length === 0 || endDocks.length === 0) return null;
   const sd = startDocks[0]!;
   const ed = endDocks[0]!;
