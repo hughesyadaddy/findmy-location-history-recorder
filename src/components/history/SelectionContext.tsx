@@ -109,7 +109,7 @@ function TripSummary({
       <span className="font-semibold text-[var(--c2-paper)]">{title}</span>
       <span>· {formatDurationSeconds(Math.max(0, toTst - fromTst))}</span>
       <span>· {formatTripDistance(trip.distanceM)}</span>
-      <span className="tabular-nums">- {formatClockRange(fromTst, toTst)}</span>
+      <span className="tabular-nums">· {formatClockRange(fromTst, toTst)}</span>
       <span className="min-w-0 truncate">
         · {placePrefix} <span className="font-medium text-[var(--c2-paper)]">{place}</span>
       </span>
