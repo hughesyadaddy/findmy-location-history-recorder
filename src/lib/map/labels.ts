@@ -1,13 +1,48 @@
 import { formatDwellDuration } from "@/lib/time/format";
 import type { TransportInference, TransportMode } from "@/types/contracts";
 
-/** On-map stop pill: `Home · 11h 40m` */
+const PILL_TZ = "America/New_York";
+
+function nyDateParts(tst: number): { month: string; day: number; key: string } {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: PILL_TZ,
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).formatToParts(new Date(tst * 1000));
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return {
+    month: get("month"),
+    day: Number(get("day")),
+    key: `${get("year")}-${get("month")}-${get("day")}`,
+  };
+}
+
+/**
+ * Compact date for map pills, in New York time:
+ * `Dec 25`, or `Dec 24–25` / `Dec 31–Jan 1` when the stay or trip crosses midnight.
+ */
+export function formatPillDate(startTst: number, endTst: number = startTst): string {
+  if (!Number.isFinite(startTst)) return "";
+  const a = nyDateParts(startTst);
+  const b = nyDateParts(Number.isFinite(endTst) ? Math.max(startTst, endTst) : startTst);
+  if (a.key === b.key) return `${a.month} ${a.day}`;
+  if (a.month === b.month) return `${a.month} ${a.day}–${b.day}`;
+  return `${a.month} ${a.day}–${b.month} ${b.day}`;
+}
+
+/** On-map stop pill: `Home · 11h 40m · Dec 25` */
 export function formatStopPillLabel(
   placeName: string,
   dwellS: number,
+  arriveTst?: number,
+  leaveTst?: number,
 ): string {
   const place = placeName.trim() || "Stop";
-  return `${place} · ${formatDwellDuration(dwellS)}`;
+  const base = `${place} · ${formatDwellDuration(dwellS)}`;
+  if (arriveTst == null) return base;
+  const date = formatPillDate(arriveTst, leaveTst ?? arriveTst);
+  return date ? `${base} · ${date}` : base;
 }
 
 /** Gap badge along dashed gap line. */

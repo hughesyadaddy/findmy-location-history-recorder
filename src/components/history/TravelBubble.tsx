@@ -21,6 +21,7 @@ import {
 } from "@/lib/track/transportMode";
 import type { StopPlaceResult, StopSegment, TransportMode, TripSegment } from "@/types/contracts";
 import { SubwayLinePillRow } from "./SubwayLinePill";
+import { formatPillDate } from "@/lib/map/labels";
 import {
   TRAVEL_MODE_ACCENT,
   adjacentStopsForTrip,
@@ -184,6 +185,8 @@ export function TravelBubble({
               className="shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold tabular-nums text-[var(--c2-paper)]"
               style={{ backgroundColor: badgeBg }}
             >
+              <span data-testid="travel-bubble-date">{formatPillDate(trip.startTst, trip.endTst)}</span>
+              <span className="text-[var(--c2-muted)]"> · </span>
               {formatDurationSeconds(durationS)}
               <span className="text-[var(--c2-muted)]"> · </span>
               {formatTripDistance(trip.distanceM)}

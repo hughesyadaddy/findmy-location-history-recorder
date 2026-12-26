@@ -51,7 +51,9 @@ def corridor_cache_key(points: list[dict[str, Any]], in_nyc_pack: bool) -> str:
     last = points[-1]
     sample.append(f"e:{round(float(first['lat']), 3):.3f},{round(float(first['lon']), 3):.3f}")
     sample.append(f"x:{round(float(last['lat']), 3):.3f},{round(float(last['lon']), 3):.3f}")
-    blob = "|".join(sample) + f"|nyc={bool(in_nyc_pack)}"
+    # v2: simple walk / subway / driving rules, cycling never auto-detected.
+    # Versioned so results cached by older classifiers are not reused.
+    blob = "|".join(sample) + f"|nyc={bool(in_nyc_pack)}|v=2"
     return hashlib.sha256(blob.encode()).hexdigest()[:32]
 
 
@@ -358,13 +360,8 @@ def build_inference(
 
     # Only infer Cycling when dots clearly follow a dedicated off-road bike path / greenway.
     # Never guess Cycling from one-way streets or slow city speed on roads.
-    if stats["sampled_fixes"] >= 3 and bike_ratio >= 0.60 and 8 <= avg_kmh <= 28:
-        mode = "bike"
-        confidence = "high" if bike_ratio >= 0.75 else "medium"
-        signals.append(CHIP_BIKE_PATH)
-        reason = signals[0]
-
-    elif stats["motorway_snaps"] >= max(2, stats["sampled_fixes"] // 4):
+    # Cycling is never auto-detected (bike lanes run along ordinary roads).
+    if stats["motorway_snaps"] >= max(2, stats["sampled_fixes"] // 4):
         mode = "car"
         confidence = "high"
         signals.append("Highway / expressway")
@@ -415,6 +412,8 @@ def build_inference(
             candidate = str(local_mode)
             if candidate in ("subway", "train") and not stats["has_rail_corridor"]:
                 candidate = ""
+            if candidate in ("bike", "transit"):
+                candidate = "car"
             if candidate:
                 mode = candidate
                 confidence = str(local_conf)
@@ -425,14 +424,10 @@ def build_inference(
                 mode = "walk"
                 confidence = "low"
                 reason = "Low average speed"
-            elif avg_kmh <= 28:
-                mode = "bike"
-                confidence = "low"
-                reason = "Moderate speed (limited map data)"
             else:
                 mode = "car"
                 confidence = "low"
-                reason = "Higher speed (limited map data)"
+                reason = "Road trip (limited map data)"
 
     degraded = bool(stats.get("degraded"))
     result = {
@@ -594,6 +589,10 @@ async def classify_trip(
     evidence = await overpass.fetch_trip_evidence(points, include_rail=include_rail)
     draft = build_inference(trip, points, evidence)
     draft = await maybe_ai_tiebreak(trip, points, draft, evidence)
+    if draft.get("mode") in ("bike", "transit"):
+        draft["mode"] = "car"
+        draft["label"] = LABEL_BY_MODE["car"]
+        draft["reason"] = "Road trip"
 
     err = evidence.get("degraded") and not (evidence.get("ways") or evidence.get("nodes"))
     if not err:

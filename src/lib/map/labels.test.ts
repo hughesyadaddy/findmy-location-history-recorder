@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   dwellHeatWeight,
   formatGapPillLabel,
+  formatPillDate,
   formatStopPillLabel,
   stopLabelPriority,
   tripModeLineColor,
@@ -90,5 +91,32 @@ describe("stopLabelPriority", () => {
     expect(
       stopLabelPriority(100, true, false),
     ).toBeGreaterThan(stopLabelPriority(10_000, false, true));
+  });
+});
+describe("pill dates", () => {
+  // 2026-12-25 03:16 ET and 2026-12-25 15:00 ET
+  const dec25Early = Date.parse("2026-12-25T03:16:00-05:00") / 1000;
+  const dec25Late = Date.parse("2026-12-25T15:00:00-05:00") / 1000;
+  const dec24Night = Date.parse("2026-12-24T23:30:00-05:00") / 1000;
+  const dec25Morning = Date.parse("2026-12-25T08:00:00-05:00") / 1000;
+  const dec31 = Date.parse("2026-12-31T22:00:00-05:00") / 1000;
+  const jan1 = Date.parse("2027-01-01T02:00:00-05:00") / 1000;
+
+  it("shows a single compact date within one day", () => {
+    expect(formatPillDate(dec25Early, dec25Late)).toBe("Dec 25");
+  });
+
+  it("shows a range when a stay or trip crosses midnight", () => {
+    expect(formatPillDate(dec24Night, dec25Morning)).toBe("Dec 24–25");
+    expect(formatPillDate(dec31, jan1)).toBe("Dec 31–Jan 1");
+  });
+
+  it("adds the date to stop pills", () => {
+    expect(formatStopPillLabel("Home", 3600, dec24Night, dec25Morning)).toBe(
+      "Home · 1h · Dec 24–25",
+    );
+    expect(formatStopPillLabel("Animal", 3600, dec25Early, dec25Late)).toBe(
+      "Animal · 1h · Dec 25",
+    );
   });
 });
