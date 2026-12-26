@@ -12,6 +12,7 @@ import {
   type LatLon,
 } from "@/lib/geo/distance";
 import {
+  DRIFT_MAX_EXCURSION_M,
   SIGNAL_GAP_S,
   STOP_MIN_DURATION_S,
   STOP_RADIUS_M,
@@ -254,23 +255,26 @@ export function segmentFilteredPoints(
           (p) => distToCentroid(p, c) <= STOP_RADIUS_M,
         );
         if (clustered) {
-          activeTrip.points.push(...enterBuffer);
-          const finished = finalizeTrip(activeTrip);
+          // End the trip at the arrival fix (enterBuffer[0]) so trip.endTst === stop.arriveTst
+          // and the trip never overlaps the subsequent stop's dwell window.
+          const arrival = enterBuffer[0]!;
+          activeTrip.points.push(arrival);
+          const finished = finalizeTrip(activeTrip, arrival.tst);
           if (finished) trips.push(finished);
           mode = {
             kind: "stop",
             data: {
               points: [...enterBuffer],
               centroid: c,
-              arriveTst: enterBuffer[0]!.tst,
+              arriveTst: arrival.tst,
             },
           };
           enterBuffer = [];
           prev = loc;
           continue;
         }
-        activeTrip.points.push(...enterBuffer);
-        enterBuffer = [];
+        // Slide by 1 so every consecutive pair of fixes is tested for stop clustering.
+        activeTrip.points.push(enterBuffer.shift()!);
       }
       prev = loc;
       continue;
@@ -285,17 +289,71 @@ export function segmentFilteredPoints(
     } else {
       outsideBuffer.push(loc);
       if (outsideBuffer.length >= TRAVEL_DEBOUNCE_POINTS) {
-        emitStop(activeStop);
-        const tripPoints = [...outsideBuffer];
-        mode = {
-          kind: "trip",
-          data: {
-            points: tripPoints,
-            startTst: tripPoints[0]!.tst,
-          },
-        };
-        outsideBuffer = [];
-        enterBuffer = [];
+        const emitted = finalizeStop(activeStop);
+        if (emitted) stops.push(emitted);
+        const outCentroid = weightedCentroid(
+          outsideBuffer.map((p) => ({ lat: p.lat, lon: p.lon, acc: p.acc })),
+        );
+        const outMovedM = haversineMeters(
+          activeStop.centroid.lat,
+          activeStop.centroid.lon,
+          outCentroid.lat,
+          outCentroid.lon,
+        );
+        const outClustered =
+          outMovedM > DRIFT_MAX_EXCURSION_M &&
+          outsideBuffer.every(
+            (p) => distToCentroid(p, outCentroid) <= STOP_RADIUS_M,
+          );
+        if (outClustered) {
+          // outsideBuffer is already stationary at a new stop (e.g. two fixes 35 min apart
+          // at the destination). Connect travel to outsideBuffer[0] without overlapping,
+          // and enter the new stop immediately.
+          const arrival = outsideBuffer[0]!;
+          const prevTrip = trips.at(-1);
+          if (!emitted && prevTrip && prevTrip.endTst === activeStop.arriveTst) {
+            // Short pause (< STOP_MIN_DURATION_S) was dropped right after a trip;
+            // extend that trip smoothly through the pause to the new arrival fix.
+            const extendedPts = [
+              ...sorted.filter((p) => p.tst >= prevTrip.startTst && p.tst <= prevTrip.endTst),
+              ...activeStop.points.filter((p) => p.tst > prevTrip.endTst),
+              arrival,
+            ];
+            const extended = finalizeTrip(
+              { points: extendedPts, startTst: prevTrip.startTst },
+              arrival.tst,
+            );
+            if (extended) trips[trips.length - 1] = extended;
+          } else {
+            const depart = activeStop.points[activeStop.points.length - 1]!;
+            const conn = finalizeTrip(
+              { points: [depart, arrival], startTst: depart.tst },
+              arrival.tst,
+            );
+            if (conn) trips.push(conn);
+          }
+          mode = {
+            kind: "stop",
+            data: {
+              points: [...outsideBuffer],
+              centroid: outCentroid,
+              arriveTst: arrival.tst,
+            },
+          };
+          outsideBuffer = [];
+          enterBuffer = [];
+        } else {
+          const tripPoints = [...outsideBuffer];
+          mode = {
+            kind: "trip",
+            data: {
+              points: tripPoints,
+              startTst: tripPoints[0]!.tst,
+            },
+          };
+          outsideBuffer = [];
+          enterBuffer = [];
+        }
       }
     }
 

@@ -650,3 +650,27 @@ def test_trip_geo_cache_roundtrip(tmp_path):
     put_trip_geo_cache(conn, put_key, payload)
     assert get_trip_geo_cache(conn, put_key) == payload
     conn.close()
+
+def test_sparse_chord_crossing_oneway_not_bike():
+    # Two sparse Find My pings ~1 km / 3.2 min apart whose straight-line midpoint crosses
+    # an opposing one-way street must NOT label a car drive as Cycling.
+    lat = 40.7500
+    lon0 = -73.9850
+    points, distance_m, duration_s = _march_points(
+        lat, lon0, bearing_deg=270.0, steps=3, step_m=950.0, speed_kmh=18.0,
+    )
+    mid_lat = (points[0]["lat"] + points[1]["lat"]) / 2
+    mid_lon = (points[0]["lon"] + points[1]["lon"]) / 2
+    evidence = {
+        "ways": [
+            _way_line(
+                mid_lat, mid_lon - 0.001, mid_lat, mid_lon + 0.001,
+                {"highway": "residential", "oneway": "yes"},
+            ),
+        ],
+        "nodes": [],
+    }
+    trip = {"distanceM": distance_m, "durationS": duration_s, "inNycPack": True}
+    out = build_inference(trip, points, evidence)
+    assert "Wrong-way on one-way street" not in out["signals"]
+    assert out["mode"] != "bike"

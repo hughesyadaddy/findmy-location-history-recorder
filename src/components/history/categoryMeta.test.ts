@@ -39,3 +39,24 @@ describe("categoryMeta", () => {
     expect(categoryMetaFor("unknown" as PlaceCategory).value).toBe("place");
   });
 });
+import { inferCategoryForPlaceName } from "./categoryMeta";
+
+describe("inferCategoryForPlaceName", () => {
+  it("never inherits a bogus nearby Medical category when renamed to a personal pad", () => {
+    expect(
+      inferCategoryForPlaceName("Sergio's Pad ☃️", { category: "hospital", source: "geocode" }),
+    ).toBe("residential");
+  });
+
+  it("falls back to neutral place icon for unknown custom names on auto-geocoded stops", () => {
+    expect(
+      inferCategoryForPlaceName("Secret Spot", { category: "hospital", source: "geocode" }),
+    ).toBe("place");
+  });
+
+  it("infers gym/cafe/home from clear keywords", () => {
+    expect(inferCategoryForPlaceName("Equinox Hudson Yards")).toBe("gym");
+    expect(inferCategoryForPlaceName("Magnolia Bakery")).toBe("cafe");
+    expect(inferCategoryForPlaceName("Home")).toBe("home");
+  });
+});

@@ -24,6 +24,7 @@ import {
 } from "@/lib/map/geojson";
 import { faceDataUrl, initialsFromName } from "@/components/ui/avatarUtils";
 import { suppressOverviewPersonMarkers } from "@/components/map/overviewMarkers";
+import { selectPingAvatarPoints } from "@/components/map/pingAvatars";
 import {
   boundsForTripFocus,
   maxZoomForTripDistance,
@@ -140,6 +141,8 @@ export function TrackerMap({
     const stopAvatarMarkersRef = useRef<Map<string, maplibregl.Marker>>(
       new Map(),
     );
+    const pingAvatarMarkersRef = useRef<maplibregl.Marker[]>([]);
+    const pingPopupRef = useRef<maplibregl.Popup | null>(null);
     const [clusterZoom, setClusterZoom] = useState(10);
     const [hoveredStopId, setHoveredStopId] = useState<string | null>(null);
     const [mapReady, setMapReady] = useState(false);
@@ -451,6 +454,10 @@ export function TrackerMap({
         const stopAvatars = stopAvatarMarkersRef.current;
         stopAvatars.forEach((m) => m.remove());
         stopAvatars.clear();
+        pingAvatarMarkersRef.current.forEach((m) => m.remove());
+        pingAvatarMarkersRef.current = [];
+        pingPopupRef.current?.remove();
+        pingPopupRef.current = null;
         const removed = mapInstance.current;
         removed?.remove();
         mapInstance.current = null;
@@ -613,6 +620,108 @@ export function TrackerMap({
       historyMode,
       mapReady,
       resolvedTheme,
+      styleVersion,
+    ]);
+
+    useEffect(() => {
+      const map = mapInstance.current;
+      if (!map || !mapReady) return;
+
+      const clearPingAvatars = () => {
+        pingAvatarMarkersRef.current.forEach((m) => m.remove());
+        pingAvatarMarkersRef.current = [];
+        pingPopupRef.current?.remove();
+        pingPopupRef.current = null;
+      };
+
+      if (!historyMode || !analysis) {
+        clearPingAvatars();
+        return;
+      }
+
+      clearPingAvatars();
+      const selectedTrip = selectedTimelineId
+        ? (analysis.trips.find((t) => t.id === selectedTimelineId) ?? null)
+        : null;
+      const pings = selectPingAvatarPoints(
+        historyLocations,
+        analysis.stops,
+        selectedTrip,
+      );
+      if (!pings.length) return clearPingAvatars;
+
+      const faceSrc = faceDataUrl(historyFace ?? undefined);
+      const initials = initialsFromName(historyDisplayName ?? "?");
+      const popup = new maplibregl.Popup({
+        closeButton: false,
+        closeOnClick: false,
+        className: "fmt-crumb-popup",
+        offset: 12,
+      });
+      pingPopupRef.current = popup;
+
+      const formatPingTip = (p: RecorderLocation) => {
+        const time = new Date(p.tst * 1000).toLocaleString([], {
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+        });
+        const acc =
+          p.acc != null && Number.isFinite(p.acc) ? ` · ±${Math.round(p.acc)}m` : "";
+        return `Ping · ${time}${acc}`;
+      };
+
+      for (const p of pings) {
+        const el = document.createElement("div");
+        el.className = "fmt-ping-avatar";
+        el.dataset.testid = "history-ping-avatar";
+        el.dataset.pingAvatar = "true";
+        if (selectedTrip) el.dataset.selectedTrip = "true";
+        const tip = formatPingTip(p);
+        el.title = tip;
+        if (faceSrc) {
+          const img = document.createElement("img");
+          img.src = faceSrc;
+          img.alt = "";
+          el.appendChild(img);
+        } else {
+          const span = document.createElement("span");
+          span.textContent = initials;
+          el.appendChild(span);
+        }
+        el.addEventListener("mouseenter", () => {
+          popup
+            .setLngLat([p.lon, p.lat])
+            .setHTML(`<span class="fmt-crumb-tip">${tip}</span>`)
+            .addTo(map);
+        });
+        el.addEventListener("mouseleave", () => {
+          popup.remove();
+        });
+        el.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          popup
+            .setLngLat([p.lon, p.lat])
+            .setHTML(`<span class="fmt-crumb-tip">${tip}</span>`)
+            .addTo(map);
+        });
+        const marker = new maplibregl.Marker({ element: el, anchor: "center" })
+          .setLngLat([p.lon, p.lat])
+          .addTo(map);
+        pingAvatarMarkersRef.current.push(marker);
+      }
+
+      return clearPingAvatars;
+    }, [
+      analysis,
+      historyDisplayName,
+      historyFace,
+      historyLocations,
+      historyMode,
+      mapReady,
+      resolvedTheme,
+      selectedTimelineId,
       styleVersion,
     ]);
 

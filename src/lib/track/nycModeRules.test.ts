@@ -140,9 +140,9 @@ describe("classifyNycTripRules — Bike vs sparse jump & Subway track gate", () 
     expect(res?.mode).not.toBe("subway");
   });
 
-  it("classifies dense sustained 15 km/h surface riding off subway tracks as Cycling", () => {
+  it("does NOT guess Cycling from speed alone on a 15 km/h NYC surface drive", () => {
     const t0 = 1_700_005_000;
-    // Steady 15 km/h along a Queens residential corridor away from subway tracks (~3 min fixes, < 1500m jumps)
+    // Steady 15 km/h along a Queens residential corridor (indistinguishable from city driving)
     const points: RecorderLocation[] = [
       loc(t0, 40.7100, -73.8000, 12),
       loc(t0 + 180, 40.7165, -73.8000, 12),
@@ -156,7 +156,26 @@ describe("classifyNycTripRules — Bike vs sparse jump & Subway track gate", () 
       gaps: [],
       pack,
     });
-    expect(res?.mode).toBe("bike");
-    expect(res?.label).toBe("Cycling");
+    expect(res?.mode).not.toBe("bike");
+  });
+
+  it("never labels a Home->Home loop near Citi Bike docks as Cycling", () => {
+    const t0 = 1_700_006_000;
+    const dock = { lat: 40.7527, lon: -73.9772 };
+    const points: RecorderLocation[] = [
+      loc(t0, dock.lat, dock.lon, 10),
+      loc(t0 + 120, dock.lat + 0.008, dock.lon, 10),
+      loc(t0 + 240, dock.lat + 0.015, dock.lon, 10),
+      loc(t0 + 360, dock.lat + 0.008, dock.lon, 10),
+      loc(t0 + 480, dock.lat + 0.0005, dock.lon, 10),
+    ];
+    const res = classifyNycTripRules({
+      trip: tripStub(t0, t0 + 480, 3400),
+      points,
+      gaps: [],
+      pack,
+    });
+    expect(res?.subtype).not.toBe("citibike");
+    expect(res?.mode).not.toBe("bike");
   });
 });

@@ -261,9 +261,22 @@ export function collapseDriftTrips(
     stops.sort((a, b) => a.arriveTst - b.arriveTst);
   }
 
+  const MAX_ORIGIN_LINK_DIST_M = 1200;
+  const MAX_DEST_LINK_DIST_M = 500;
   const linked = kept.map((trip) => {
-    const originStop = prevStopFor(trip, stops);
-    const destStop = destStopFor(trip, stops);
+    const pts = pointsBetween(filtered, trip.startTst, trip.endTst);
+    const firstPt = pts[0];
+    const lastPt = pts.at(-1);
+    const rawOrigin = prevStopFor(trip, stops);
+    const rawDest = destStopFor(trip, stops);
+    const originStop =
+      rawOrigin && (!firstPt || dist(firstPt, rawOrigin) <= MAX_ORIGIN_LINK_DIST_M)
+        ? rawOrigin
+        : null;
+    const destStop =
+      rawDest && (!lastPt || dist(lastPt, rawDest) <= MAX_DEST_LINK_DIST_M)
+        ? rawDest
+        : null;
     return {
       ...trip,
       ...(originStop ? { originStopId: originStop.id } : {}),

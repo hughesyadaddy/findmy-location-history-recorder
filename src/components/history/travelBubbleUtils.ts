@@ -55,7 +55,10 @@ export function adjacentStopsForTrip(
   const sorted = [...stops].sort((a, b) => a.arriveTst - b.arriveTst);
   let prev: StopSegment | null = null;
   for (const s of sorted) {
-    if (s.leaveTst <= trip.startTst + STOP_LINK_SLACK_S) {
+    if (
+      s.leaveTst <= trip.startTst + STOP_LINK_SLACK_S &&
+      trip.startTst - s.leaveTst <= 15 * 60
+    ) {
       if (!prev || s.leaveTst > prev.leaveTst) prev = s;
     }
   }
@@ -76,7 +79,10 @@ export function adjacentStopsForTrip(
   }
   if (!next) {
     for (const s of sorted) {
-      if (s.arriveTst >= trip.endTst - STOP_LINK_SLACK_S) {
+      if (
+        s.arriveTst >= trip.endTst - STOP_LINK_SLACK_S &&
+        s.arriveTst <= trip.endTst + 15 * 60
+      ) {
         next = s;
         break;
       }
@@ -156,8 +162,12 @@ export function formatTransferStationCaption(
 ): string | null {
   const station = transit.transfers?.[0]?.trim();
   if (!station) return null;
-  if (/^at\s/i.test(station)) return station;
-  return `at ${station}`;
+  const cleaned = station.replace(/^(transfer\s+at|transfer:|at)\s+/i, "").trim();
+  if (!cleaned) return null;
+  if (cleaned.includes("↔") || cleaned.includes("→")) {
+    return `Transfer: ${cleaned}`;
+  }
+  return `Transfer at ${cleaned}`;
 }
 
 export function formatSubwayStationRouteCaption(

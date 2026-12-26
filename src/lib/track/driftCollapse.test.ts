@@ -69,20 +69,24 @@ describe("drift collapse (post-segmentation)", () => {
   it("overnight offset after a short arrival becomes one home stop; evening stop and leg kept", () => {
     const pts = rows(OVERNIGHT);
     const raw = segmentFilteredPoints(filterLocations(pts));
-    // main's segmenter still produces the fake overnight trip
-    expect(raw.trips.some((t) => t.startTst === T0 + 21111)).toBe(true);
+    // Fixed sliding-window segmenter never overlaps trips and stops
+    for (const t of raw.trips) {
+      for (const s of raw.stops) {
+        expect(t.endTst <= s.arriveTst || t.startTst >= s.leaveTst).toBe(true);
+      }
+    }
 
     const a = analyzeTrack(pts, pts, { nowTst: T0 + 70000 });
     const overnight = a.trips.filter((t) => t.startTst >= T0 + 18006 && t.startTst < T0 + 61781);
     expect(overnight).toHaveLength(0);
 
-    const evening = a.stops.find((s) => s.arriveTst === T0 + 10866);
+    const evening = a.stops.find((s) => s.arriveTst === T0 + 10555);
     expect(evening).toBeDefined();
     expect(evening!.leaveTst).toBe(T0 + 14591);
 
     const leg = a.trips.find((t) => t.startTst === T0 + 15833);
     expect(leg).toBeDefined();
-    expect(leg!.endTst).toBe(T0 + 18006);
+    expect(leg!.endTst).toBe(T0 + 17696);
     expect(leg!.transport?.mode).not.toBe("walk");
 
     const home = a.stops.find((s) => s.arriveTst === T0 + 17696);
