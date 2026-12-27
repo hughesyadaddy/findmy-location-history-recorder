@@ -44,6 +44,8 @@ export type TravelBubbleProps = {
   /** Re-frame map when the trip is already selected. */
   onTripFocus?: (id: string) => void;
   articleRef?: (el: HTMLElement | null) => void;
+  showGpsPings?: boolean;
+  onToggleGpsPings?: () => void;
 };
 
 type ModeVisual = {
@@ -94,6 +96,8 @@ export function TravelBubble({
   onSelect,
   onTripFocus,
   articleRef,
+  showGpsPings = false,
+  onToggleGpsPings,
 }: TravelBubbleProps) {
   const visual = getTravelModeVisual(trip);
   const { Icon, title, accent } = visual;
@@ -250,6 +254,8 @@ export function TravelBubble({
             stops={stops}
             stopPlaces={stopPlaces}
             onSelect={onSelect}
+            showGpsPings={showGpsPings}
+            onToggleGpsPings={onToggleGpsPings}
           />
         ) : null}
       </article>

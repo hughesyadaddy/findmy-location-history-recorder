@@ -359,6 +359,19 @@ export function inferTransportMode(
   }
 
   if (
+    distanceM < 300 &&
+    effectiveAvg <= 11 &&
+    maxSpeedKmh <= 20
+  ) {
+    return result(
+      "walk",
+      "high",
+      metrics,
+      `Short hop · ${formatTripDistance(distanceM)} · ${mphSnippet(avgSpeedKmh)} avg`,
+    );
+  }
+
+  if (
     !tooFastForWalk &&
     distanceM < 500 &&
     effectiveAvg <= 10 &&
@@ -378,6 +391,19 @@ export function inferTransportMode(
       "high",
       metrics,
       `Slow pace · ${mphSnippet(avgSpeedKmh)} avg`,
+    );
+  }
+
+  if (
+    distanceM < 1600 &&
+    effectiveAvg <= 6.5 &&
+    maxSpeedKmh <= 22
+  ) {
+    return result(
+      "walk",
+      "medium",
+      metrics,
+      `Walking pace · ${mphSnippet(avgSpeedKmh)} avg`,
     );
   }
 

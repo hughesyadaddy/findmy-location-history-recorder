@@ -3,7 +3,7 @@ import type { GeoJSON } from "geojson";
 import type { GeoJSONSource, Map as MapLibreMap } from "maplibre-gl";
 import { applyBasemapTone } from "@/lib/map/basemapTone";
 import { LAYER, SOURCE, TRIP_ARROW_IMAGE } from "@/lib/map/constants";
-import { MAP_LABEL_FONT, MAP_LABEL_FONT_BOLD } from "@/lib/map/fonts";
+import { MAP_LABEL_FONT_BOLD } from "@/lib/map/fonts";
 import type { MapThemeColors } from "@/lib/map/mapColors";
 import { whenStyleReady } from "@/lib/map/mapStyleReady";
 import type { ResolvedMapTheme } from "@/lib/map/style";
@@ -17,13 +17,82 @@ import {
 const LAYER_TRIPS_SELECTED_CASING = "fmt-trips-selected-casing";
 const LAYER_TRIPS_RAIL_OUTLINE = "fmt-trips-rail-outline";
 
+const EMPTY_FC: GeoJSON.FeatureCollection = {
+  type: "FeatureCollection",
+  features: [],
+};
+
 export type HistoryGeo = {
   hotspots: GeoJSON.FeatureCollection;
   stops: GeoJSON.FeatureCollection;
   trips: GeoJSON.FeatureCollection;
+  legPills?: GeoJSON.FeatureCollection;
   gaps: GeoJSON.FeatureCollection;
   breadcrumbs: GeoJSON.FeatureCollection;
 };
+
+/** Slight screen-space separation so overlapping incoming & outgoing legs stay readable. */
+const LEG_LINE_OFFSET: ExpressionSpecification = [
+  "match",
+  ["get", "legRole"],
+  "incoming",
+  -3.5,
+  "outgoing",
+  3.5,
+  0,
+];
+
+function legGlowColor(colors: MapThemeColors): ExpressionSpecification {
+  return [
+    "match",
+    ["get", "legRole"],
+    "incoming",
+    colors.incoming,
+    "outgoing",
+    colors.outgoing,
+    colors.amber,
+  ];
+}
+
+function stopRoleRingColor(colors: MapThemeColors): ExpressionSpecification {
+  return [
+    "match",
+    ["get", "stopRole"],
+    "selected",
+    colors.amber,
+    "origin",
+    colors.incoming,
+    "destination",
+    colors.outgoing,
+    colors.amber,
+  ];
+}
+
+function stopBubbleColor(colors: MapThemeColors): ExpressionSpecification {
+  return [
+    "match",
+    ["get", "stopRole"],
+    "selected",
+    colors.amber,
+    "origin",
+    colors.incoming,
+    "destination",
+    colors.outgoing,
+    colors.seaGlass,
+  ];
+}
+
+function legPillTextColor(colors: MapThemeColors): ExpressionSpecification {
+  return [
+    "match",
+    ["get", "legRole"],
+    "incoming",
+    colors.incoming,
+    "outgoing",
+    colors.outgoing,
+    colors.pillText,
+  ];
+}
 
 function thermalHeatmapColor(): ExpressionSpecification {
   return [
@@ -53,10 +122,7 @@ function addHistoryLayers(
   registerTripArrowImage(map, theme);
 
   if (!map.getSource(SOURCE.hotspots)) {
-    map.addSource(SOURCE.hotspots, {
-      type: "geojson",
-      data: { type: "FeatureCollection", features: [] },
-    });
+    map.addSource(SOURCE.hotspots, { type: "geojson", data: EMPTY_FC });
     map.addLayer({
       id: LAYER.hotspotsHeatmap,
       type: "heatmap",
@@ -76,24 +142,21 @@ function addHistoryLayers(
           "interpolate",
           ["linear"],
           ["zoom"],
-          8,
-          10,
-          12,
-          22,
-          15,
-          34,
+          9,
+          14,
+          13,
+          28,
+          16,
+          44,
         ],
-        "heatmap-opacity": 0.5,
+        "heatmap-opacity": 0.7,
         "heatmap-color": thermalHeatmapColor(),
       },
     });
   }
 
   if (!map.getSource(SOURCE.stops)) {
-    map.addSource(SOURCE.stops, {
-      type: "geojson",
-      data: { type: "FeatureCollection", features: [] },
-    });
+    map.addSource(SOURCE.stops, { type: "geojson", data: EMPTY_FC });
     map.addLayer({
       id: LAYER.stopsDwellHeatmap,
       type: "heatmap",
@@ -120,27 +183,25 @@ function addHistoryLayers(
           16,
           36,
         ],
-        "heatmap-opacity": 0.62,
+        "heatmap-opacity": 0.48,
         "heatmap-color": thermalHeatmapColor(),
       },
     });
   }
 
   if (!map.getSource(SOURCE.trips)) {
-    map.addSource(SOURCE.trips, {
-      type: "geojson",
-      data: { type: "FeatureCollection", features: [] },
-    });
+    map.addSource(SOURCE.trips, { type: "geojson", data: EMPTY_FC });
     map.addLayer({
       id: LAYER.tripsSelectedGlow,
       type: "line",
       source: SOURCE.trips,
       filter: ["==", ["get", "selected"], true],
       paint: {
-        "line-color": colors.amber,
-        "line-width": 8,
-        "line-opacity": 0.28,
-        "line-blur": 1.4,
+        "line-color": legGlowColor(colors),
+        "line-width": 11,
+        "line-opacity": 0.3,
+        "line-blur": 2.2,
+        "line-offset": LEG_LINE_OFFSET,
       },
       layout: { "line-cap": "round", "line-join": "round" },
     });
@@ -151,8 +212,9 @@ function addHistoryLayers(
       filter: ["==", ["get", "selected"], true],
       paint: {
         "line-color": theme === "dark" ? "#0F172A" : "#FFFFFF",
-        "line-width": 7.5,
+        "line-width": 7.8,
         "line-opacity": 0.92,
+        "line-offset": LEG_LINE_OFFSET,
       },
       layout: { "line-cap": "round", "line-join": "round" },
     });
@@ -162,11 +224,10 @@ function addHistoryLayers(
       source: SOURCE.trips,
       filter: ["==", ["get", "railColor"], true],
       paint: {
-        // Thin contrast outline so official line colours stay visible on
-        // both light and dark basemaps.
         "line-color": theme === "dark" ? "#F8FAFC" : "#1E293B",
         "line-width": ["+", ["coalesce", ["get", "lineWidth"], 3], 2.2],
         "line-opacity": ["*", ["coalesce", ["get", "lineOpacity"], 0.9], 0.75],
+        "line-offset": LEG_LINE_OFFSET,
       },
       layout: { "line-cap": "round", "line-join": "round" },
     });
@@ -178,6 +239,7 @@ function addHistoryLayers(
         "line-color": ["coalesce", ["get", "lineColor"], colors.route],
         "line-width": ["coalesce", ["get", "lineWidth"], 3],
         "line-opacity": ["coalesce", ["get", "lineOpacity"], 0.9],
+        "line-offset": LEG_LINE_OFFSET,
       },
       layout: { "line-cap": "round", "line-join": "round" },
     });
@@ -197,10 +259,7 @@ function addHistoryLayers(
   }
 
   if (!map.getSource(SOURCE.gaps)) {
-    map.addSource(SOURCE.gaps, {
-      type: "geojson",
-      data: { type: "FeatureCollection", features: [] },
-    });
+    map.addSource(SOURCE.gaps, { type: "geojson", data: EMPTY_FC });
     map.addLayer({
       id: LAYER.gapsLine,
       type: "line",
@@ -250,38 +309,22 @@ function addHistoryLayers(
   }
 
   if (!map.getSource(SOURCE.breadcrumbs)) {
-    map.addSource(SOURCE.breadcrumbs, {
-      type: "geojson",
-      data: { type: "FeatureCollection", features: [] },
-    });
+    map.addSource(SOURCE.breadcrumbs, { type: "geojson", data: EMPTY_FC });
     map.addLayer({
       id: LAYER.breadcrumbs,
       type: "circle",
       source: SOURCE.breadcrumbs,
       paint: {
-        "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 4, 14, 5.5, 16, 6.5],
+        "circle-radius": 3.5,
         "circle-color": colors.seaGlass,
-        "circle-stroke-width": 1.6,
+        "circle-opacity": 0.78,
+        "circle-stroke-width": 1.2,
         "circle-stroke-color": colors.markerStroke,
-        "circle-opacity": 0.96,
       },
     });
   }
 
   if (!map.getLayer(LAYER.stopsBubble)) {
-    map.addLayer({
-      id: LAYER.stopsBubble,
-      type: "circle",
-      source: SOURCE.stops,
-      paint: {
-        "circle-radius": ["+", ["get", "bubbleRadius"], 2],
-        "circle-color": colors.seaGlass,
-        "circle-stroke-width": 2,
-        "circle-stroke-color": colors.markerStroke,
-        "circle-opacity": ["case", ["==", ["get", "dimmed"], true], 0.3, 0.94],
-        "circle-stroke-opacity": ["case", ["==", ["get", "dimmed"], true], 0.35, 1],
-      },
-    });
     map.addLayer({
       id: LAYER.stopsSelectedRing,
       type: "circle",
@@ -293,12 +336,30 @@ function addHistoryLayers(
         ["==", ["get", "related"], true],
       ],
       paint: {
-        "circle-radius": ["+", ["get", "bubbleRadius"], 6],
-        "circle-color": colors.amber,
+        "circle-radius": ["+", ["get", "bubbleRadius"], 7],
+        "circle-color": stopRoleRingColor(colors),
         "circle-opacity": 0.28,
-        "circle-blur": 0.4,
-        "circle-stroke-width": 2,
-        "circle-stroke-color": colors.amber,
+        "circle-blur": 0.35,
+        "circle-stroke-width": 2.2,
+        "circle-stroke-color": stopRoleRingColor(colors),
+      },
+    });
+    map.addLayer({
+      id: LAYER.stopsBubble,
+      type: "circle",
+      source: SOURCE.stops,
+      paint: {
+        "circle-radius": ["get", "bubbleRadius"],
+        "circle-color": stopBubbleColor(colors),
+        "circle-stroke-width": 2.4,
+        "circle-stroke-color": colors.markerStroke,
+        "circle-opacity": ["case", ["==", ["get", "dimmed"], true], 0.3, 0.98],
+        "circle-stroke-opacity": [
+          "case",
+          ["==", ["get", "dimmed"], true],
+          0.35,
+          1,
+        ],
       },
     });
     map.addLayer({
@@ -307,20 +368,54 @@ function addHistoryLayers(
       source: SOURCE.stops,
       layout: {
         "text-field": ["get", "pillLabel"],
-        "text-size": 11,
-        "text-font": [...MAP_LABEL_FONT],
-        "text-anchor": "top",
-        "text-offset": [0, 1.1],
+        "text-size": 11.5,
+        "text-font": [...MAP_LABEL_FONT_BOLD],
+        "text-variable-anchor": ["top", "bottom", "left", "right"],
+        "text-radial-offset": 1.45,
+        "text-justify": "auto",
         "text-allow-overlap": false,
         "text-optional": true,
+        "text-padding": 4,
         "symbol-sort-key": ["-", ["get", "labelPriority"]],
       },
       paint: {
         "text-color": colors.pillText,
         "text-halo-color": colors.pillHalo,
-        "text-halo-width": 2,
-        "text-halo-blur": 0.5,
-        "text-opacity": ["case", ["==", ["get", "dimmed"], true], 0.35, 1],
+        "text-halo-width": 2.4,
+        "text-halo-blur": 0.4,
+        "text-opacity": ["case", ["==", ["get", "dimmed"], true], 0.3, 1],
+      },
+    });
+  }
+
+  if (!map.getSource(SOURCE.legPills)) {
+    map.addSource(SOURCE.legPills, { type: "geojson", data: EMPTY_FC });
+    map.addLayer({
+      id: LAYER.tripsLegPills,
+      type: "symbol",
+      source: SOURCE.legPills,
+      layout: {
+        "text-field": ["get", "label"],
+        "text-size": 11,
+        "text-font": [...MAP_LABEL_FONT_BOLD],
+        "text-offset": [
+          "match",
+          ["get", "legRole"],
+          "incoming",
+          ["literal", [0, 0.9]],
+          "outgoing",
+          ["literal", [0, -0.9]],
+          ["literal", [0, 0]],
+        ],
+        "text-allow-overlap": false,
+        "text-ignore-placement": false,
+        "text-padding": 8,
+      },
+      paint: {
+        "text-color": legPillTextColor(colors),
+        "text-halo-color": colors.pillHalo,
+        "text-halo-width": 3.2,
+        "text-halo-blur": 0.3,
       },
     });
   }
@@ -353,6 +448,20 @@ export function applyHistoryPaint(
       colors.thermalIntensity * 0.95,
     ]);
   }
+  if (map.getLayer(LAYER.tripsSelectedGlow)) {
+    map.setPaintProperty(
+      LAYER.tripsSelectedGlow,
+      "line-color",
+      legGlowColor(colors),
+    );
+  }
+  if (map.getLayer(LAYER_TRIPS_SELECTED_CASING)) {
+    map.setPaintProperty(
+      LAYER_TRIPS_SELECTED_CASING,
+      "line-color",
+      theme === "dark" ? "#0F172A" : "#FFFFFF",
+    );
+  }
   if (map.getLayer(LAYER_TRIPS_RAIL_OUTLINE)) {
     map.setPaintProperty(
       LAYER_TRIPS_RAIL_OUTLINE,
@@ -366,6 +475,18 @@ export function applyHistoryPaint(
       ["get", "lineColor"],
       colors.route,
     ]);
+  }
+  if (map.getLayer(LAYER.tripsLegPills)) {
+    map.setPaintProperty(
+      LAYER.tripsLegPills,
+      "text-color",
+      legPillTextColor(colors),
+    );
+    map.setPaintProperty(
+      LAYER.tripsLegPills,
+      "text-halo-color",
+      colors.pillHalo,
+    );
   }
   if (map.getLayer(LAYER.gapsLine)) {
     map.setPaintProperty(LAYER.gapsLine, "line-color", colors.gapLine);
@@ -383,11 +504,27 @@ export function applyHistoryPaint(
     );
   }
   if (map.getLayer(LAYER.stopsBubble)) {
-    map.setPaintProperty(LAYER.stopsBubble, "circle-color", colors.seaGlass);
+    map.setPaintProperty(
+      LAYER.stopsBubble,
+      "circle-color",
+      stopBubbleColor(colors),
+    );
     map.setPaintProperty(
       LAYER.stopsBubble,
       "circle-stroke-color",
       colors.markerStroke,
+    );
+  }
+  if (map.getLayer(LAYER.stopsSelectedRing)) {
+    map.setPaintProperty(
+      LAYER.stopsSelectedRing,
+      "circle-color",
+      stopRoleRingColor(colors),
+    );
+    map.setPaintProperty(
+      LAYER.stopsSelectedRing,
+      "circle-stroke-color",
+      stopRoleRingColor(colors),
     );
   }
   if (map.getLayer(LAYER.stopsLabels)) {
@@ -408,11 +545,13 @@ export function syncHistoryGeoJson(
     applyHistoryPaint(map, colors, theme);
     const h = map.getSource(SOURCE.hotspots) as GeoJSONSource | undefined;
     const t = map.getSource(SOURCE.trips) as GeoJSONSource | undefined;
+    const lp = map.getSource(SOURCE.legPills) as GeoJSONSource | undefined;
     const s = map.getSource(SOURCE.stops) as GeoJSONSource | undefined;
     const g = map.getSource(SOURCE.gaps) as GeoJSONSource | undefined;
     const b = map.getSource(SOURCE.breadcrumbs) as GeoJSONSource | undefined;
     h?.setData(data.hotspots);
     t?.setData(data.trips);
+    lp?.setData(data.legPills ?? EMPTY_FC);
     s?.setData(data.stops);
     g?.setData(data.gaps);
     b?.setData(data.breadcrumbs);
@@ -421,18 +560,15 @@ export function syncHistoryGeoJson(
 }
 
 export function clearHistoryGeoJson(map: MapLibreMap): void {
-  const empty: GeoJSON.FeatureCollection = {
-    type: "FeatureCollection",
-    features: [],
-  };
   for (const id of [
     SOURCE.stops,
     SOURCE.trips,
+    SOURCE.legPills,
     SOURCE.gaps,
     SOURCE.hotspots,
     SOURCE.breadcrumbs,
   ]) {
     const src = map.getSource(id) as GeoJSONSource | undefined;
-    src?.setData(empty);
+    src?.setData(EMPTY_FC);
   }
 }

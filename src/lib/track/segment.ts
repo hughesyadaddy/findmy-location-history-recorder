@@ -81,13 +81,31 @@ function matchSimplifiedToTimestamps(
   return matched.length >= 2 ? matched : source;
 }
 
-function buildTrip(points: RecorderLocation[]): TripSegment | null {
+function buildTrip(
+  points: RecorderLocation[],
+  extra?: {
+    leadAnchor?: LatLon;
+    originStopId?: string;
+    destStopId?: string;
+  },
+): TripSegment | null {
   if (points.length < 2) return null;
   const startTst = points[0]!.tst;
   const endTst = points[points.length - 1]!.tst;
   if (endTst <= startTst) return null;
   const coords: LatLon[] = points.map((p) => ({ lat: p.lat, lon: p.lon }));
-  const distanceM = pathLengthM(coords);
+  let distanceM = pathLengthM(coords);
+  if (extra?.leadAnchor) {
+    const leadGapM = haversineMeters(
+      extra.leadAnchor.lat,
+      extra.leadAnchor.lon,
+      points[0]!.lat,
+      points[0]!.lon,
+    );
+    if (leadGapM > STOP_RADIUS_M) {
+      distanceM += leadGapM;
+    }
+  }
   if (distanceM <= 0) return null;
   const simplified = douglasPeucker(coords, TRIP_SIMPLIFY_TOLERANCE_M);
   const simplifiedPoints =
@@ -101,6 +119,8 @@ function buildTrip(points: RecorderLocation[]): TripSegment | null {
     endTst,
     distanceM,
     pointTsts: simplifiedPoints.map((p) => p.tst),
+    ...(extra?.originStopId ? { originStopId: extra.originStopId } : {}),
+    ...(extra?.destStopId ? { destStopId: extra.destStopId } : {}),
   };
 }
 
@@ -351,7 +371,7 @@ function segmentRun(
   const firstStop = found[0]!;
   if (firstStop.startIdx > 0) {
     const leadPts = run.slice(0, firstStop.startIdx + 1);
-    const t = buildTrip(leadPts);
+    const t = buildTrip(leadPts, { destStopId: firstStop.stop.id });
     if (t) trips.push(t);
   }
 
@@ -365,7 +385,11 @@ function segmentRun(
     const between = run.slice(a.endIdx + 1, b.startIdx + 1);
     const tripPts =
       between.length >= 2 ? between : [run[a.endIdx]!, run[b.startIdx]!];
-    const t = buildTrip(tripPts);
+    const t = buildTrip(tripPts, {
+      leadAnchor: between.length >= 2 ? a.stop : undefined,
+      originStopId: a.stop.id,
+      destStopId: b.stop.id,
+    });
     if (t) trips.push(t);
   }
 
@@ -374,7 +398,10 @@ function segmentRun(
   if (lastStop.endIdx < run.length - 1) {
     const tailPts = run.slice(lastStop.endIdx + 1);
     if (tailPts.length >= 2) {
-      const t = buildTrip(tailPts);
+      const t = buildTrip(tailPts, {
+        leadAnchor: lastStop.stop,
+        originStopId: lastStop.stop.id,
+      });
       if (t) trips.push(t);
     } else if (tailPts.length === 1) {
       const moved = haversineMeters(
@@ -384,7 +411,9 @@ function segmentRun(
         tailPts[0]!.lon,
       );
       if (moved > STOP_RADIUS_M * 2) {
-        const t = buildTrip([run[lastStop.endIdx]!, tailPts[0]!]);
+        const t = buildTrip([run[lastStop.endIdx]!, tailPts[0]!], {
+          originStopId: lastStop.stop.id,
+        });
         if (t) trips.push(t);
       }
     }

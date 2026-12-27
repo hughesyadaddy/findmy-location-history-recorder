@@ -3,6 +3,10 @@ import type { PaddingOptions } from "maplibre-gl";
 const BREATHE_PX = 24;
 /** Extra space below the floating header so stop pins do not touch it. */
 const HEADER_CLEARANCE_PX = 28;
+/** Extra space above bottom sheet / viewport edge so 2-line stop labels never clip. */
+const BOTTOM_LABEL_CLEARANCE_PX = 34;
+/** Extra horizontal space so left/right stop labels stay inside the frame. */
+const SIDE_LABEL_CLEARANCE_PX = 24;
 
 const MAX_PAD_FRACTION = 0.65;
 
@@ -19,9 +23,9 @@ export function mapFitPadding(
 ): PaddingOptions {
   const padding: PaddingOptions = {
     top: (inset.top ?? 0) + BREATHE_PX + HEADER_CLEARANCE_PX,
-    bottom: (inset.bottom ?? 0) + BREATHE_PX,
-    left: (inset.left ?? 0) + BREATHE_PX,
-    right: (inset.right ?? 0) + BREATHE_PX,
+    bottom: (inset.bottom ?? 0) + BREATHE_PX + BOTTOM_LABEL_CLEARANCE_PX,
+    left: (inset.left ?? 0) + BREATHE_PX + SIDE_LABEL_CLEARANCE_PX,
+    right: (inset.right ?? 0) + BREATHE_PX + SIDE_LABEL_CLEARANCE_PX,
   };
   if (!canvas || canvas.width <= 0 || canvas.height <= 0) {
     return padding;
