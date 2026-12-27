@@ -5,9 +5,9 @@ describe("mapFitPadding", () => {
   it("adds breathe and header clearance to HUD insets", () => {
     expect(mapFitPadding({ top: 10, bottom: 20, left: 30 })).toEqual({
       top: 10 + 24 + 28,
-      bottom: 20 + 24,
-      left: 30 + 24,
-      right: 24,
+      bottom: 20 + 24 + 34,
+      left: 30 + 24 + 24,
+      right: 24 + 24,
     });
   });
 

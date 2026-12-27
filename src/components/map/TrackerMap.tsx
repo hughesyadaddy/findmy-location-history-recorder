@@ -17,6 +17,7 @@ import {
   buildBreadcrumbsGeoJson,
   buildGapsGeoJson,
   buildHotspotsGeoJson,
+  buildLegPillsGeoJson,
   buildStopsGeoJson,
   buildTripsGeoJson,
   computeAnalysisBounds,
@@ -24,11 +25,9 @@ import {
 } from "@/lib/map/geojson";
 import { faceDataUrl, initialsFromName } from "@/components/ui/avatarUtils";
 import { suppressOverviewPersonMarkers } from "@/components/map/overviewMarkers";
-import {
-  selectBreadcrumbPoints,
-  selectPingAvatarPoints,
-} from "@/components/map/pingAvatars";
+import { selectBreadcrumbPoints } from "@/components/map/pingAvatars";
 import { selectionFocus } from "@/lib/track/selectionFocus";
+import { arrivalStopForTrip, departureStopForTrip } from "@/lib/map/routeGeometry";
 import {
   boundsForTripFocus,
   coordinatesForTripFocus,
@@ -137,17 +136,11 @@ export function TrackerMap({
   resolvedTheme,
   hudInsets,
   stopPlaceNames = {},
-  historyFace = null,
-  historyDisplayName,
+  showGpsPings = false,
 }: TrackerMapProps) {
     const containerRef = useRef<HTMLDivElement>(null);
     const mapInstance = useRef<maplibregl.Map | null>(null);
     const markersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
-    const stopAvatarMarkersRef = useRef<Map<string, maplibregl.Marker>>(
-      new Map(),
-    );
-    const pingAvatarMarkersRef = useRef<maplibregl.Marker[]>([]);
-    const pingPopupRef = useRef<maplibregl.Popup | null>(null);
     const [clusterZoom, setClusterZoom] = useState(10);
     const [hoveredStopId, setHoveredStopId] = useState<string | null>(null);
     const [mapReady, setMapReady] = useState(false);
@@ -537,14 +530,6 @@ export function TrackerMap({
         const markers = markersRef.current;
         markers.forEach((m) => m.remove());
         markers.clear();
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshot at teardown
-        const stopAvatars = stopAvatarMarkersRef.current;
-        stopAvatars.forEach((m) => m.remove());
-        stopAvatars.clear();
-        pingAvatarMarkersRef.current.forEach((m) => m.remove());
-        pingAvatarMarkersRef.current = [];
-        pingPopupRef.current?.remove();
-        pingPopupRef.current = null;
         const removed = mapInstance.current;
         removed?.remove();
         mapInstance.current = null;
@@ -555,7 +540,7 @@ export function TrackerMap({
         setMapReady(false);
       };
       // MapLibre instance is created once on mount and removed once on unmount.
-      // eslint-disable-next-line react-hooks/exhaustive-deps -- never recreate on theme/prop churn
+      // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -571,11 +556,33 @@ export function TrackerMap({
       if (!map || !mapReady || !historyMode || !analysis) return;
       const hotspots = buildHotspotsGeoJson(analysis.hotspots);
       const focus = selectionFocus(analysis, selectedTimelineId);
+      const selectedStop =
+        focus?.kind === "stop"
+          ? (analysis.stops.find((s) => s.id === focus.selectedId) ?? null)
+          : null;
+      const selectedTrip =
+        focus?.kind === "trip"
+          ? (analysis.trips.find((t) => t.id === focus.selectedId) ?? null)
+          : null;
+      const originStopId =
+        focus?.kind === "stop" && focus.incomingTrip
+          ? (departureStopForTrip(focus.incomingTrip, analysis.stops)?.id ?? null)
+          : focus?.kind === "trip"
+            ? (focus.departureStop?.id ?? null)
+            : null;
+      const destStopId =
+        focus?.kind === "stop" && focus.outgoingTrip
+          ? (arrivalStopForTrip(focus.outgoingTrip, analysis.stops)?.id ?? null)
+          : focus?.kind === "trip"
+            ? (focus.arrivalStop?.id ?? null)
+            : null;
       const stops = buildStopsGeoJson(analysis.stops, {
         selectedId: selectedTimelineId,
         hoveredId: hoveredStopId,
         placeNames: stopPlaceNames,
         focusStopIds: focus ? focus.stopIds : null,
+        originStopId,
+        destStopId,
       });
       const trips = buildTripsGeoJson(
         analysis.trips,
@@ -585,6 +592,24 @@ export function TrackerMap({
         analysis.gaps,
         undefined,
         focus ? focus.tripIds : null,
+        {
+          incomingTripId: focus?.incomingTrip?.id ?? null,
+          outgoingTripId: focus?.outgoingTrip?.id ?? null,
+          theme: resolvedTheme,
+        },
+      );
+      const legPills = buildLegPillsGeoJson(
+        analysis.trips,
+        historyLocations,
+        analysis.stops,
+        analysis.gaps,
+        undefined,
+        {
+          selectedStop,
+          incomingTrip: focus?.incomingTrip ?? null,
+          outgoingTrip: focus?.outgoingTrip ?? null,
+          selectedTrip,
+        },
       );
       const gaps = buildGapsGeoJson(
         analysis.gaps,
@@ -592,12 +617,12 @@ export function TrackerMap({
         mapColors.gapLine,
       );
       const breadcrumbs = buildBreadcrumbsGeoJson(
-        selectBreadcrumbPoints(historyLocations, focusTrips),
+        selectBreadcrumbPoints(historyLocations, focusTrips, showGpsPings),
       );
       historySyncCleanupRef.current?.();
       historySyncCleanupRef.current = syncHistoryGeoJson(
         map,
-        { hotspots, stops, trips, gaps, breadcrumbs },
+        { hotspots, stops, trips, legPills, gaps, breadcrumbs },
         mapColors,
         resolvedTheme,
       );
@@ -614,6 +639,7 @@ export function TrackerMap({
       stopPlaceNames,
       resolvedTheme,
       focusTrips,
+      showGpsPings,
     ]);
 
     useEffect(() => {
@@ -666,166 +692,8 @@ export function TrackerMap({
       styleVersion,
     ]);
 
-    const buildStopAvatarEl = useCallback(() => {
-      const wrap = document.createElement("div");
-      wrap.className = "fmt-stop-avatar";
-      wrap.dataset.testid = "history-stop-avatar";
-      const faceSrc = faceDataUrl(historyFace ?? undefined);
-      if (faceSrc) {
-        const img = document.createElement("img");
-        img.src = faceSrc;
-        img.alt = "";
-        wrap.appendChild(img);
-      } else {
-        const span = document.createElement("span");
-        span.textContent = initialsFromName(historyDisplayName ?? "?");
-        wrap.appendChild(span);
-      }
-      return wrap;
-    }, [historyDisplayName, historyFace]);
-
-    useEffect(() => {
-      const map = mapInstance.current;
-      if (!map || !mapReady) return;
-
-      const clearStopAvatars = () => {
-        stopAvatarMarkersRef.current.forEach((m) => m.remove());
-        stopAvatarMarkersRef.current.clear();
-      };
-
-      if (!historyMode || !analysis) {
-        clearStopAvatars();
-        return;
-      }
-
-      clearStopAvatars();
-      for (const stop of analysis.stops) {
-        const el = buildStopAvatarEl();
-        el.dataset.stopId = stop.id;
-        const marker = new maplibregl.Marker({ element: el, anchor: "center" })
-          .setLngLat([stop.lon, stop.lat])
-          .addTo(map);
-        stopAvatarMarkersRef.current.set(stop.id, marker);
-      }
-
-      return clearStopAvatars;
-    }, [
-      analysis,
-      buildStopAvatarEl,
-      historyMode,
-      mapReady,
-      resolvedTheme,
-      styleVersion,
-    ]);
-
-    useEffect(() => {
-      const map = mapInstance.current;
-      if (!map || !mapReady) return;
-
-      const clearPingAvatars = () => {
-        pingAvatarMarkersRef.current.forEach((m) => m.remove());
-        pingAvatarMarkersRef.current = [];
-        pingPopupRef.current?.remove();
-        pingPopupRef.current = null;
-      };
-
-      if (!historyMode || !analysis) {
-        clearPingAvatars();
-        return;
-      }
-
-      clearPingAvatars();
-      const pings = selectPingAvatarPoints(historyLocations, focusTrips);
-      if (!pings.length) return clearPingAvatars;
-
-      const faceSrc = faceDataUrl(historyFace ?? undefined);
-      const initials = initialsFromName(historyDisplayName ?? "?");
-      const popup = new maplibregl.Popup({
-        closeButton: false,
-        closeOnClick: false,
-        className: "fmt-crumb-popup",
-        offset: 12,
-      });
-      pingPopupRef.current = popup;
-
-      const formatPingTip = (p: RecorderLocation) => {
-        const time = new Date(p.tst * 1000).toLocaleString([], {
-          month: "short",
-          day: "numeric",
-          hour: "numeric",
-          minute: "2-digit",
-        });
-        const acc =
-          p.acc != null && Number.isFinite(p.acc) ? ` · ±${Math.round(p.acc)}m` : "";
-        return `Ping · ${time}${acc}`;
-      };
-
-      for (const p of pings) {
-        const el = document.createElement("div");
-        el.className = "fmt-ping-avatar";
-        el.dataset.testid = "history-ping-avatar";
-        el.dataset.pingAvatar = "true";
-        if (focusTrips.length) el.dataset.selectedTrip = "true";
-        const tip = formatPingTip(p);
-        el.title = tip;
-        if (faceSrc) {
-          const img = document.createElement("img");
-          img.src = faceSrc;
-          img.alt = "";
-          el.appendChild(img);
-        } else {
-          const span = document.createElement("span");
-          span.textContent = initials;
-          el.appendChild(span);
-        }
-        el.addEventListener("mouseenter", () => {
-          popup
-            .setLngLat([p.lon, p.lat])
-            .setHTML(`<span class="fmt-crumb-tip">${tip}</span>`)
-            .addTo(map);
-        });
-        el.addEventListener("mouseleave", () => {
-          popup.remove();
-        });
-        el.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          popup
-            .setLngLat([p.lon, p.lat])
-            .setHTML(`<span class="fmt-crumb-tip">${tip}</span>`)
-            .addTo(map);
-        });
-        const marker = new maplibregl.Marker({ element: el, anchor: "center" })
-          .setLngLat([p.lon, p.lat])
-          .addTo(map);
-        pingAvatarMarkersRef.current.push(marker);
-      }
-
-      return clearPingAvatars;
-    }, [
-      analysis,
-      historyDisplayName,
-      historyFace,
-      historyLocations,
-      historyMode,
-      mapReady,
-      resolvedTheme,
-      selectedTimelineId,
-      focusTrips,
-      styleVersion,
-    ]);
-
-    // Gently fade stop face markers that are outside the current selection story.
-    useEffect(() => {
-      const focus =
-        analysis && selectedTimelineId ? selectionFocus(analysis, selectedTimelineId) : null;
-      for (const [id, marker] of stopAvatarMarkersRef.current) {
-        const el = marker.getElement();
-        const dim = focus != null && !focus.stopIds.has(id);
-        el.style.opacity = dim ? "0.35" : "";
-        el.style.transition = "opacity 200ms ease";
-      }
-    }, [analysis, selectedTimelineId, historyMode, mapReady, resolvedTheme, styleVersion]);
-
+    // Stops render as crisp MapLibre pins and raw GPS pings as optional subtle dots
+    // (never duplicate person face avatars across stops or GPS pings).
     useEffect(() => {
       if (!mapReady || !historyMode || !analysis) return;
       if (analysisFitKeyRef.current === historyFitKey) return;

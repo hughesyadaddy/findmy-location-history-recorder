@@ -335,6 +335,7 @@ export interface TrackerMapProps {
   /** Face payload (PNG/JPEG data URL) for history stop avatars. */
   historyFace?: string | null;
   historyDisplayName?: string;
+  showGpsPings?: boolean;
 }
 
 export interface TrackerMapHandle {

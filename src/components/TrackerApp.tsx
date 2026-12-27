@@ -191,6 +191,7 @@ export function TrackerApp() {
   const [placesResolving, setPlacesResolving] = useState(false);
 
   const [fixStop, setFixStop] = useState<StopSegment | null>(null);
+  const [showGpsPings, setShowGpsPings] = useState(false);
   const [mobileSheetHeightPx, setMobileSheetHeightPx] = useState(400);
   const [panelPhase, setPanelPhase] = useState<"entering" | "active">("active");
 
@@ -881,6 +882,8 @@ export function TrackerApp() {
           onRenameStop={handleQuickRename}
           loading={historyFetching}
           placesLoading={placesResolving}
+          showGpsPings={showGpsPings}
+          onToggleGpsPings={() => setShowGpsPings((v) => !v)}
         />
       </div>
     );
@@ -951,7 +954,7 @@ export function TrackerApp() {
             isMobile ? minimizeSheetOnMapGesture : undefined
           }
           onMobileHistoryFeatureTap={
-            isMobile ? minimizeSheetOnMapGesture : undefined
+            isMobile ? onMobileLiveMarkerTap : undefined
           }
           onMobileLiveMarkerTap={isMobile ? onMobileLiveMarkerTap : undefined}
           onMobileMapUserGesture={
@@ -960,6 +963,7 @@ export function TrackerApp() {
           stopPlaceNames={stopPlaceNames}
           historyFace={selectedPerson?.face ?? null}
           historyDisplayName={selectedPerson?.displayName}
+          showGpsPings={showGpsPings}
         />
       </div>
 

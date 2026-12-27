@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { WifiOff } from "lucide-react";
+import { MapPin, WifiOff } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { CategoryPill } from "@/components/ui/CategoryPill";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -29,6 +29,8 @@ export type HistoryTimelineExtras = HistoryTimelineProps & {
   onFixStop?: (stop: StopSegment) => void;
   onRenameStop?: (stop: StopSegment, name: string) => void | Promise<void>;
   onTripFocus?: (tripId: string) => void;
+  showGpsPings?: boolean;
+  onToggleGpsPings?: () => void;
 };
 
 function formatSince(tst: number): string {
@@ -48,6 +50,8 @@ export function HistoryTimeline({
   onTripFocus,
   loading = false,
   placesLoading = false,
+  showGpsPings = false,
+  onToggleGpsPings,
 }: HistoryTimelineExtras) {
   const rowRefs = useRef<Map<string, HTMLElement>>(new Map());
 
@@ -113,6 +117,8 @@ export function HistoryTimeline({
               selected={selected}
               onSelect={onSelect}
               onTripFocus={onTripFocus}
+              showGpsPings={showGpsPings}
+              onToggleGpsPings={onToggleGpsPings}
               articleRef={(el) => {
                 if (el) rowRefs.current.set(trip.id, el);
                 else rowRefs.current.delete(trip.id);
@@ -245,8 +251,11 @@ export function HistoryTimeline({
                         />
                       </div>
                     ) : null}
-                    {place?.address ? (
-                      <p className="mt-1 text-xs text-[var(--c2-muted)]">{place.address}</p>
+                    {place?.address && !selected ? (
+                      <p className="mt-1 flex items-start gap-1 text-xs text-[var(--c2-muted)]">
+                        <MapPin className="mt-0.5 h-3 w-3 shrink-0 text-[var(--c2-muted)]" aria-hidden />
+                        <span className="min-w-0 truncate">{place.address}</span>
+                      </p>
                     ) : null}
                     <p className="mt-1 text-xs text-[var(--c2-lead)]">
                       {formatClockRange(stop.arriveTst, stop.leaveTst)}
@@ -271,6 +280,8 @@ export function HistoryTimeline({
                   gaps={analysis.gaps}
                   stopPlaces={stopPlaces}
                   onSelect={onSelect}
+                  showGpsPings={showGpsPings}
+                  onToggleGpsPings={onToggleGpsPings}
                 />
               ) : null}
               {onFixStop ? (
