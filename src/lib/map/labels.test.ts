@@ -1,3 +1,5 @@
+import { buildHotspotsGeoJson, buildStopsGeoJson } from "@/lib/map/geojson";
+import type { StopSegment } from "@/types/contracts";
 import { describe, expect, it } from "vitest";
 import {
   dwellHeatWeight,
@@ -5,6 +7,7 @@ import {
   formatPillDate,
   formatStopPillLabel,
   stopLabelPriority,
+  truncatePillPlaceName,
   tripModeLineColor,
   tripRecencyStyle,
 } from "@/lib/map/labels";
@@ -113,10 +116,105 @@ describe("pill dates", () => {
 
   it("adds the date to stop pills", () => {
     expect(formatStopPillLabel("Home", 3600, dec24Night, dec25Morning)).toBe(
-      "Home · 1h · Dec 24–25",
+      "Home · 1h\nDec 24–25",
     );
     expect(formatStopPillLabel("Animal", 3600, dec25Early, dec25Late)).toBe(
-      "Animal · 1h · Dec 25",
+      "Animal · 1h\nDec 25",
     );
+  });
+});
+
+describe("fixed two-line stop pill labels", () => {
+  const arrive = Date.parse("2026-12-17T23:00:00-05:00") / 1000;
+  const leave = Date.parse("2026-12-18T01:04:00-05:00") / 1000;
+
+  it("puts the place and whole duration above the date range", () => {
+    const label = formatStopPillLabel("Sergio's Pad ☃️", 2 * 3600 + 4 * 60, arrive, leave);
+    expect(label.split("\n")).toEqual(["Sergio's Pad ☃️ · 2h 4m", "Dec 17–18"]);
+  });
+
+  it("puts a single date on its own line", () => {
+    const dec24 = Date.parse("2026-12-24T12:00:00-05:00") / 1000;
+    expect(formatStopPillLabel("Sergio's Pad ☃️", 24 * 60, dec24, dec24 + 1440).split("\n"))
+      .toEqual(["Sergio's Pad ☃️ · 24m", "Dec 24"]);
+  });
+
+  it("keeps dates across month and year boundaries on the second line", () => {
+    const start = Date.parse("2026-12-31T23:59:40-05:00") / 1000;
+    const end = Date.parse("2027-01-01T00:00:00-05:00") / 1000;
+    expect(formatStopPillLabel("Home", 20, start, end).split("\n"))
+      .toEqual(["Home · <1m", "Dec 31–Jan 1"]);
+  });
+
+  it("truncates only the place name and preserves duration and date", () => {
+    const label = formatStopPillLabel(
+      "A Very Long Community Center and Event Hall Name",
+      2 * 3600 + 4 * 60,
+      arrive,
+      leave,
+    );
+    const lines = label.split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/^A Very Long.+… · 2h 4m$/);
+    expect(Array.from(lines[0]!.split(" · ")[0]!).length).toBeLessThanOrEqual(28);
+    expect(lines[1]).toBe("Dec 17–18");
+  });
+
+  it("leaves names at the length limit intact", () => {
+    const name = "abcdefghijklmnopqrstuvwxyzab";
+    expect(name).toHaveLength(28);
+    expect(truncatePillPlaceName(name)).toBe(name);
+    expect(truncatePillPlaceName(name + "c")).toBe(name.slice(0, 27) + "…");
+  });
+
+  it("truncates wide characters and preserves complete emoji", () => {
+    const wide = truncatePillPlaceName("W".repeat(40));
+    expect(wide).toBe("W".repeat(19) + "…");
+
+    for (const emoji of ["👨‍👩‍👧‍👦", "☃️"]) {
+      const label = formatStopPillLabel(emoji.repeat(30), 7440, arrive, leave);
+      const place = label.split("\n")[0]!.split(" · ")[0]!;
+      expect(place.endsWith("…")).toBe(true);
+      expect(place.slice(0, -1).split(emoji).every((part) => part === "")).toBe(true);
+      expect(label.split("\n")[0]).toContain(" · 2h 4m");
+    }
+  });
+
+  it("normalizes line breaks and whitespace inside place names", () => {
+    expect(formatStopPillLabel("  Sergio's\r\n  Pad ☃️  ", 7440, arrive, leave).split("\n"))
+      .toEqual(["Sergio's Pad ☃️ · 2h 4m", "Dec 17–18"]);
+    expect(formatStopPillLabel(" \n ", 0, arrive).split("\n")).toEqual(["Stop · <1m", "Dec 17"]);
+    expect(truncatePillPlaceName("a".repeat(26) + " following words")).toBe(
+      "a".repeat(26) + "…",
+    );
+  });
+
+  it("uses the same label for map stops and truncates out-and-back and hotspot names", () => {
+    const name = "A Very Long Community Center and Event Hall Name";
+    const a: StopSegment = { kind: "stop", id: "a", arriveTst: arrive, leaveTst: arrive + 7440, lat: 0, lon: 0 };
+    const b: StopSegment = { kind: "stop", id: "b", arriveTst: leave + 3600, leaveTst: leave + 7200, lat: 0, lon: 0 };
+    const normal = buildStopsGeoJson([a], { selectedId: "a", placeNames: { a: name } });
+    expect(normal.features[0]!.properties!.pillLabel).toBe(
+      formatStopPillLabel(name, 7440, arrive, arrive + 7440),
+    );
+    expect(normal.features[0]!.properties!.placeName).toBe(name);
+
+    const roundTrip = buildStopsGeoJson([a, b], {
+      selectedId: null,
+      originStopId: "a",
+      destStopId: "b",
+      placeNames: { a: name, b: name },
+    });
+    expect(roundTrip.features[0]!.properties!.pillLabel).toBe(truncatePillPlaceName(name));
+    expect(roundTrip.features[1]!.properties!.pillLabel).toBe("");
+
+    const hotspots = buildHotspotsGeoJson([
+      { id: "h1", lat: 0, lon: 0, visitCount: 2, totalDwellS: 7440, lastVisitTst: leave, label: name },
+      { id: "h2", lat: 0, lon: 0, visitCount: 1, totalDwellS: 600, lastVisitTst: leave },
+    ]);
+    expect(hotspots.features.map((f) => f.properties!.label)).toEqual([
+      truncatePillPlaceName(name),
+      "",
+    ]);
   });
 });

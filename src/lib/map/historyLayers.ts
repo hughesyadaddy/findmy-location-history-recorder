@@ -4,6 +4,7 @@ import type { GeoJSONSource, Map as MapLibreMap } from "maplibre-gl";
 import { applyBasemapTone } from "@/lib/map/basemapTone";
 import { LAYER, SOURCE, TRIP_ARROW_IMAGE } from "@/lib/map/constants";
 import { MAP_LABEL_FONT_BOLD } from "@/lib/map/fonts";
+import { MAP_PILL_MAX_WIDTH } from "@/lib/map/labels";
 import type { MapThemeColors } from "@/lib/map/mapColors";
 import { whenStyleReady } from "@/lib/map/mapStyleReady";
 import type { ResolvedMapTheme } from "@/lib/map/style";
@@ -279,6 +280,7 @@ function addHistoryLayers(
       layout: {
         "symbol-placement": "line-center",
         "text-field": ["get", "gapLabel"],
+        "text-max-width": MAP_PILL_MAX_WIDTH,
         "text-size": 11,
         "text-font": [...MAP_LABEL_FONT_BOLD],
         "text-allow-overlap": false,
@@ -368,11 +370,13 @@ function addHistoryLayers(
       source: SOURCE.stops,
       layout: {
         "text-field": ["get", "pillLabel"],
+        "text-max-width": MAP_PILL_MAX_WIDTH,
         "text-size": 11.5,
         "text-font": [...MAP_LABEL_FONT_BOLD],
         "text-variable-anchor": ["top", "bottom", "left", "right"],
         "text-radial-offset": 1.45,
-        "text-justify": "auto",
+        "text-justify": "center",
+        "text-line-height": 1.25,
         "text-allow-overlap": false,
         "text-optional": true,
         "text-padding": 4,
@@ -396,6 +400,7 @@ function addHistoryLayers(
       source: SOURCE.legPills,
       layout: {
         "text-field": ["get", "label"],
+        "text-max-width": MAP_PILL_MAX_WIDTH,
         "text-size": 11,
         "text-font": [...MAP_LABEL_FONT_BOLD],
         "text-offset": [
