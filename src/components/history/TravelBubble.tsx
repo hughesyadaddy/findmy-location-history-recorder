@@ -40,6 +40,8 @@ export type TravelBubbleProps = {
   stops: readonly StopSegment[];
   stopPlaces: Readonly<Record<string, StopPlaceResult>>;
   selected: boolean;
+  /** Color-code as the selected stop's arrival (green) or departure (pink) leg. */
+  legRole?: "incoming" | "outgoing" | null;
   onSelect: (id: string | null) => void;
   /** Re-frame map when the trip is already selected. */
   onTripFocus?: (id: string) => void;
@@ -93,6 +95,7 @@ export function TravelBubble({
   stops,
   stopPlaces,
   selected,
+  legRole = null,
   onSelect,
   onTripFocus,
   articleRef,
@@ -117,8 +120,15 @@ export function TravelBubble({
     ? formatSubwayStationRouteCaption(subwayLegs)
     : null;
 
-  const borderMix = `color-mix(in srgb, ${accent} ${selected ? 55 : 38}%, transparent)`;
-  const bgMix = `color-mix(in srgb, ${accent} ${selected ? 14 : 9}%, transparent)`;
+  const legAccent =
+    legRole === "incoming"
+      ? "#22C55E"
+      : legRole === "outgoing"
+        ? "#EC4899"
+        : null;
+  const activeAccent = legAccent ?? accent;
+  const borderMix = `color-mix(in srgb, ${activeAccent} ${selected ? 55 : legAccent ? 50 : 38}%, transparent)`;
+  const bgMix = `color-mix(in srgb, ${activeAccent} ${selected ? 14 : legAccent ? 12 : 9}%, transparent)`;
   const badgeBg = `color-mix(in srgb, ${accent} 22%, transparent)`;
 
   const handleClick = () => {
@@ -147,13 +157,18 @@ export function TravelBubble({
         ref={articleRef}
         data-timeline-key={`trip:${trip.id}`}
         data-timeline-selected={selected ? "true" : undefined}
+        data-leg-role={legRole ?? undefined}
         data-travel-mode={mode}
         className={clsx(
           "ml-2 rounded-2xl border p-3 transition-shadow",
           selected && "c2-selected-ring",
         )}
         style={{
-          borderColor: borderMix,
+          borderTopColor: borderMix,
+          borderRightColor: borderMix,
+          borderBottomColor: borderMix,
+          borderLeftColor: legAccent ?? borderMix,
+          borderLeftWidth: legAccent ? "4px" : undefined,
           backgroundColor: bgMix,
         }}
       >
@@ -177,14 +192,32 @@ export function TravelBubble({
                 <p className="c2-display truncate text-sm font-semibold text-[var(--c2-paper)]">
                   {title}
                 </p>
-                {citibike ? (
-                  <span
-                    className="mt-0.5 inline-flex rounded-full bg-[#003087] px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white"
-                    data-testid="citibike-badge"
-                  >
-                    Citi Bike
-                  </span>
+                {legRole || citibike ? (
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                    {legRole ? (
+                      <span
+                        data-testid={`trip-leg-badge-${legRole}`}
+                        className="inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide"
+                        style={{
+                          color: legAccent!,
+                          backgroundColor: `color-mix(in srgb, ${legAccent!} 18%, transparent)`,
+                          border: `1px solid color-mix(in srgb, ${legAccent!} 40%, transparent)`,
+                        }}
+                      >
+                        {legRole === "incoming" ? "Arrival" : "Departure"}
+                      </span>
+                    ) : null}
+                    {citibike ? (
+                      <span
+                        className="inline-flex rounded-full bg-[#003087] px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white"
+                        data-testid="citibike-badge"
+                      >
+                        Citi Bike
+                      </span>
+                    ) : null}
+                  </div>
                 ) : null}
+
               </div>
             </div>
             <span

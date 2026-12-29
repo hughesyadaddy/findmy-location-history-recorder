@@ -17,8 +17,8 @@ export type MapThemeColors = {
 
 const LIGHT: MapThemeColors = {
   route: "#0284C7",
-  incoming: "#0D9488",
-  outgoing: "#EA580C",
+  incoming: "#16A34A",
+  outgoing: "#DB2777",
   gapLine: "#64748B",
   seaGlass: "#0D9488",
   markerStroke: "#FFFFFF",
@@ -32,8 +32,8 @@ const LIGHT: MapThemeColors = {
 
 const DARK: MapThemeColors = {
   route: "#38BDF8",
-  incoming: "#2DD4BF",
-  outgoing: "#FB923C",
+  incoming: "#22C55E",
+  outgoing: "#EC4899",
   gapLine: "#94A3B8",
   seaGlass: "#14B8A6",
   markerStroke: "#0F172A",

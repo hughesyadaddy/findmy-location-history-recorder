@@ -177,6 +177,11 @@ export function TrackerApp() {
   const [rosterReady, setRosterReady] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchActiveIndex, setSearchActiveIndex] = useState(0);
+  const [selectionIntent, setSelectionIntent] = useState<{
+    id: string | null;
+    source: "sidebar" | "map" | "search" | "url" | "clear";
+    seq: number;
+  }>(() => ({ id: urlState.selectedId, source: "url", seq: 0 }));
   const [connectionStatus, setConnectionStatus] =
     useState<ConnectionStatus>("polling");
 
@@ -351,6 +356,11 @@ export function TrackerApp() {
 
   const onTimelineSelect = useCallback(
     (id: string | null) => {
+      setSelectionIntent((prev) => ({
+        id,
+        source: id ? "sidebar" : "clear",
+        seq: prev.seq + 1,
+      }));
       patchUrl({ selectedId: id }, "replace");
     },
     [patchUrl],
@@ -358,7 +368,13 @@ export function TrackerApp() {
 
   const onMapTimelineSelect = useCallback(
     (sel: HistoryTimelineSelection | null) => {
-      patchUrl({ selectedId: sel?.id ?? null }, "replace");
+      const nextId = sel?.id ?? null;
+      setSelectionIntent((prev) => ({
+        id: nextId,
+        source: nextId ? "map" : "clear",
+        seq: prev.seq + 1,
+      }));
+      patchUrl({ selectedId: nextId }, "replace");
     },
     [patchUrl],
   );
@@ -577,35 +593,9 @@ export function TrackerApp() {
     historyRetryToken,
   ]);
 
-  useEffect(() => {
-    if (!analysis || !urlState.selectedId) return;
-    const gap = analysis.gaps.find((g) => g.id === urlState.selectedId);
-    if (gap) {
-      mapRef.current?.flyToGap(gap);
-      return;
-    }
-    const trip = analysis.trips.find((t) => t.id === urlState.selectedId);
-    if (trip) {
-      mapRef.current?.flyToTrip(trip.id);
-      return;
-    }
-    const stop = analysis.stops.find((s) => s.id === urlState.selectedId);
-    // Frame the stop together with the trips that arrived and left.
-    if (stop) mapRef.current?.flyToStopContext(stop.id);
-  }, [analysis, urlState.selectedId]);
-
-  // Clearing a selection returns to the full overview of the range.
-  const hadSelectionRef = useRef(false);
-  useEffect(() => {
-    if (urlState.selectedId) {
-      hadSelectionRef.current = true;
-      return;
-    }
-    if (hadSelectionRef.current) {
-      hadSelectionRef.current = false;
-      if (analysis) mapRef.current?.fitHistory();
-    }
-  }, [analysis, urlState.selectedId]);
+  // Camera framing is owned exclusively by TrackerMap's single camera controller
+  // (driven by historyFitKey + selectionIntent) so data refreshes and deselects
+  // never hijack the user's pan or zoom.
 
   useEffect(() => {
     if (!analysis || !historyLocations.length || mock) return;
@@ -640,8 +630,7 @@ export function TrackerApp() {
   }, [analysis, historyLocations, mock]);
 
   const onTripFocus = useCallback(
-    (tripId: string) => {
-      mapRef.current?.flyToTrip(tripId);
+    () => {
       if (isMobile) {
         sheetRef.current?.minimizeToBar();
       }
@@ -961,6 +950,12 @@ export function TrackerApp() {
           historyMode={Boolean(selectedKey && analysis)}
           analysis={selectedKey && analysis ? analysis : null}
           selectedTimelineId={urlState.selectedId}
+          selectionIntent={selectionIntent}
+          historyFitKey={
+            selectedKey
+              ? `${selectedKey}|${urlState.range}|${urlState.from ?? ""}|${urlState.to ?? ""}`
+              : null
+          }
           onTimelineSelect={onMapTimelineSelect}
           mobileLayout={isMobile}
           mobileSheetHeightPx={isMobile ? mobileSheetHeightPx : 0}

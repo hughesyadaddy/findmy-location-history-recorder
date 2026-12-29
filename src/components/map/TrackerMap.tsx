@@ -31,6 +31,15 @@ import {
 } from "@/lib/places/stopClusters";
 import { selectBreadcrumbPoints } from "@/components/map/pingAvatars";
 import { selectionFocus } from "@/lib/track/selectionFocus";
+import {
+  createCameraControllerState,
+  decideCameraAction,
+  isPointInVisibleViewport,
+  markUserCameraInteraction,
+  requestExplicitFitAll,
+  resolveSelection,
+  type CameraControllerState,
+} from "@/lib/map/cameraController";
 import { arrivalStopForTrip, departureStopForTrip } from "@/lib/map/routeGeometry";
 import {
   boundsForTripFocus,
@@ -130,6 +139,8 @@ export function TrackerMap({
   historyMode,
   analysis,
   selectedTimelineId,
+  selectionIntent,
+  historyFitKey: historyFitKeyProp,
   onTimelineSelect,
   mobileSheetHeightPx = 0,
   mobileLayout = false,
@@ -198,7 +209,9 @@ export function TrackerMap({
         (t): t is NonNullable<typeof t> => t != null,
       );
     }, [analysis, selectedTimelineId]);
-    const analysisFitKeyRef = useRef<string | null>(null);
+    const cameraStateRef = useRef<CameraControllerState>(createCameraControllerState());
+    const lastDragEndAtRef = useRef(0);
+    const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
 
     const visibleLocations = useMemo(() => {
       if (historyMode && selectedKey) {
@@ -216,6 +229,12 @@ export function TrackerMap({
       if (!historyMode || !selectedKey) return [];
       return locations.filter((p) => personKey(p) === selectedKey);
     }, [locations, historyMode, selectedKey]);
+    const analysisRef = useRef(analysis);
+    const historyLocationsRef = useRef(historyLocations);
+    useEffect(() => {
+      analysisRef.current = analysis;
+      historyLocationsRef.current = historyLocations;
+    }, [analysis, historyLocations]);
 
     const selectPersonFromMap = useCallback(
       (key: string) => {
@@ -422,24 +441,39 @@ export function TrackerMap({
 
     const fitHistory = useCallback(() => {
       const map = mapInstance.current;
-      if (!map || !analysis) {
+      const curAnalysis = analysisRef.current;
+      const curLocs = historyLocationsRef.current;
+      if (!map || !curAnalysis) {
         fitAllImpl();
         return;
       }
-      const bounds = computeAnalysisBounds(analysis, historyLocations);
+      const bounds = computeAnalysisBounds(curAnalysis, curLocs);
       if (!bounds) return;
+      const { nextState } = requestExplicitFitAll(
+        cameraStateRef.current,
+        historyFitKeyProp ?? null,
+      );
+      cameraStateRef.current = nextState;
       runProgrammaticCamera(() => {
         map.fitBounds(bounds, {
           padding: getPaddingRef.current(map),
           maxZoom: 14,
-          duration: 900,
+          duration: 700,
         });
       });
-    }, [analysis, fitAllImpl, historyLocations, runProgrammaticCamera]);
+    }, [fitAllImpl, historyFitKeyProp, runProgrammaticCamera]);
+
+    const fitAllOrHistory = useCallback(() => {
+      if (historyMode && analysisRef.current) {
+        fitHistory();
+        return;
+      }
+      fitAllImpl();
+    }, [fitAllImpl, fitHistory, historyMode]);
 
     useEffect(() => {
       const handle: TrackerMapHandle = {
-        fitAll: fitAllImpl,
+        fitAll: fitAllOrHistory,
         flyToPerson,
         flyToStop,
         flyToGap,
@@ -453,7 +487,7 @@ export function TrackerMap({
       };
     }, [
       mapRef,
-      fitAllImpl,
+      fitAllOrHistory,
       flyToPerson,
       flyToStop,
       flyToGap,
@@ -684,7 +718,7 @@ export function TrackerMap({
         historySyncCleanupRef.current?.();
         historySyncCleanupRef.current = null;
         clearHistoryGeoJson(map);
-        analysisFitKeyRef.current = null;
+        cameraStateRef.current = createCameraControllerState();
       }
       return () => {
         historySyncCleanupRef.current?.();
@@ -704,85 +738,181 @@ export function TrackerMap({
       styleVersion,
     ]);
 
-    // Stops render as crisp MapLibre pins and raw GPS pings as optional subtle dots
-    // (never duplicate person face avatars across stops or GPS pings).
+    // Single Google Maps-style camera controller:
+    // Moves ONLY on a new range/person or a new user selection intent.
+    // Never moves on data refresh, live poll, server enrichment, hover,
+    // place-name resolve, sheet resize, or after manual user zoom/pan.
+    const effectiveFitKey = historyFitKeyProp ?? historyFitKey ?? null;
+    const selectionSeq = selectionIntent?.seq ?? 0;
+    const selectionSource = selectionIntent?.source ?? "url";
+    const resolvedSel = useMemo(
+      () => resolveSelection(analysis, selectedTimelineId),
+      [analysis, selectedTimelineId],
+    );
+
     useEffect(() => {
-      if (!mapReady || !historyMode || !analysis) return;
-      if (analysisFitKeyRef.current === historyFitKey) return;
-      analysisFitKeyRef.current = historyFitKey;
-      const bounds = computeAnalysisBounds(analysis, historyLocations);
       const map = mapInstance.current;
-      if (!map || !bounds) return;
-      runProgrammaticCamera(() => {
-        map.fitBounds(bounds, {
-          padding: getPaddingRef.current(map),
-          maxZoom: 14,
-          duration: 900,
-        });
+      const curAnalysis = analysisRef.current;
+      const curLocs = historyLocationsRef.current;
+      if (!map || !mapReady || !historyMode || !curAnalysis || !effectiveFitKey) {
+        return;
+      }
+
+      const { nextState, action } = decideCameraAction(cameraStateRef.current, {
+        mapReady,
+        historyMode,
+        historyFitKey: effectiveFitKey,
+        selection: resolvedSel,
+        intent: {
+          id: selectedTimelineId,
+          source: selectionSource,
+          seq: selectionSeq,
+        },
       });
+      cameraStateRef.current = nextState;
+
+      if (action.type === "none") return;
+
+      if (action.type === "fitHistory") {
+        const bounds = computeAnalysisBounds(curAnalysis, curLocs);
+        if (!bounds) return;
+        runProgrammaticCamera(() => {
+          map.fitBounds(bounds, {
+            padding: getPaddingRef.current(map),
+            maxZoom: 14,
+            duration: 700,
+          });
+        });
+        return;
+      }
+
+      if (action.type === "fitTrip") {
+        const trip = curAnalysis.trips.find((t) => t.id === action.tripId);
+        if (!trip) return;
+        const bounds = boundsForTripFocus(
+          trip,
+          curLocs,
+          curAnalysis.stops,
+          curAnalysis.gaps,
+        );
+        if (!bounds) return;
+        const b = new maplibregl.LngLatBounds(bounds[0], bounds[1]);
+        runProgrammaticCamera(() => {
+          map.fitBounds(b, {
+            padding: getPaddingRef.current(map),
+            maxZoom: maxZoomForTripDistance(trip.distanceM),
+            duration: 700,
+          });
+        });
+        return;
+      }
+
+      if (action.type === "focusStop") {
+        const stop = curAnalysis.stops.find((x) => x.id === action.stopId);
+        if (!stop) return;
+        // Google Maps style: center on the stop, zooming in only if currently zoomed out.
+        const targetZoom = Math.max(map.getZoom(), 15);
+        runProgrammaticCamera(() => {
+          map.easeTo({
+            center: [stop.lon, stop.lat],
+            zoom: targetZoom,
+            padding: getPaddingRef.current(map),
+            duration: 500,
+          });
+        });
+        return;
+      }
+
+      if (action.type === "fitGap") {
+        const gap = curAnalysis.gaps.find((g) => g.id === action.gapId);
+        if (!gap) return;
+        const bounds = gapBounds(gap);
+        if (!bounds) return;
+        const b = new maplibregl.LngLatBounds(bounds[0], bounds[1]);
+        runProgrammaticCamera(() => {
+          map.fitBounds(b, {
+            padding: getPaddingRef.current(map),
+            maxZoom: 14,
+            duration: 700,
+          });
+        });
+        return;
+      }
+
+      if (action.type === "panIfOffscreen") {
+        // Map click rule: NEVER change zoom; only pan if the clicked item is off-screen.
+        let target: [number, number] | null = null;
+        if (action.kind === "stop") {
+          const stop = curAnalysis.stops.find((x) => x.id === action.id);
+          if (stop) target = [stop.lon, stop.lat];
+        } else if (action.kind === "trip") {
+          const trip = curAnalysis.trips.find((t) => t.id === action.id);
+          if (trip) {
+            const coords = coordinatesForTripFocus(
+              trip,
+              curLocs,
+              curAnalysis.stops,
+              curAnalysis.gaps,
+            );
+            if (coords.length) {
+              target = coords[Math.floor(coords.length / 2)]!;
+            }
+          }
+        } else if (action.kind === "gap") {
+          const gap = curAnalysis.gaps.find((g) => g.id === action.id);
+          if (gap) {
+            const b = gapBounds(gap);
+            if (b) {
+              target = [(b[0][0] + b[1][0]) / 2, (b[0][1] + b[1][1]) / 2];
+            }
+          }
+        }
+        if (!target) return;
+        const canvas = map.getCanvas();
+        const rect = canvas.getBoundingClientRect();
+        const projected = map.project(target);
+        const pad = getPaddingRef.current(map);
+        if (
+          isPointInVisibleViewport(
+            { x: projected.x, y: projected.y },
+            { width: rect.width, height: rect.height },
+            {
+              top: pad.top ?? 0,
+              bottom: pad.bottom ?? 0,
+              left: pad.left ?? 0,
+              right: pad.right ?? 0,
+            },
+          )
+        ) {
+          return;
+        }
+        runProgrammaticCamera(() => {
+          map.easeTo({
+            center: target!,
+            padding: pad,
+            duration: 350,
+          });
+        });
+      }
     }, [
-      analysis,
-      historyLocations,
+      effectiveFitKey,
       historyMode,
-      historyFitKey,
       mapReady,
+      resolvedSel,
       runProgrammaticCamera,
+      selectedTimelineId,
+      selectionSeq,
+      selectionSource,
     ]);
 
+    // Unified map hover & priority click handler:
+    // 1. Ignores clicks on map controls / buttons / non-canvas elements.
+    // 2. Ignores clicks produced by a drag/pan gesture (moved > 5px or right after dragend).
+    // 3. Priority order: stops (bubble or label) > trips > gaps > breadcrumbs > empty map.
+    //    So clicking a stop NEVER gets overwritten by a trip line passing underneath it.
     useEffect(() => {
       const map = mapInstance.current;
-      if (!map || !mapReady || !historyMode || !analysis) return;
-
-      const onStopClick = (e: maplibregl.MapLayerMouseEvent) => {
-        const feat = e.features?.[0];
-        const id = feat?.properties?.id as string | undefined;
-        if (!id) return;
-        e.preventDefault();
-        historyFeatureClickAtRef.current = performance.now();
-        const visitIds = String(feat?.properties?.visitIds ?? id)
-          .split(",")
-          .filter(Boolean);
-        const cluster = {
-          id,
-          stopIds: visitIds.length ? visitIds : [id],
-          latestStopId: id,
-        } as PlaceCluster;
-        const nextId = nextPlaceVisitId(
-          cluster,
-          selectedTimelineIdRef.current,
-          analysisStopsRef.current,
-        );
-        onTimelineSelectRef.current(nextId ? { kind: "stop", id: nextId } : null);
-        if (mobileLayoutRef.current) {
-          onMobileHistoryFeatureTapRef.current?.();
-        }
-      };
-
-      const onTripClick = (e: maplibregl.MapLayerMouseEvent) => {
-        const feat = e.features?.[0];
-        const id = feat?.properties?.id as string | undefined;
-        if (!id) return;
-        e.preventDefault();
-        historyFeatureClickAtRef.current = performance.now();
-        onTimelineSelectRef.current(
-          selectedTimelineIdRef.current === id ? null : { kind: "trip", id },
-        );
-        if (mobileLayoutRef.current) {
-          onMobileHistoryFeatureTapRef.current?.();
-        }
-      };
-
-      const onGapClick = (e: maplibregl.MapLayerMouseEvent) => {
-        const feat = e.features?.[0];
-        const id = feat?.properties?.id as string | undefined;
-        if (!id) return;
-        e.preventDefault();
-        historyFeatureClickAtRef.current = performance.now();
-        onTimelineSelectRef.current({ kind: "gap", id });
-        if (mobileLayoutRef.current) {
-          onMobileHistoryFeatureTapRef.current?.();
-        }
-      };
+      if (!map || !mapReady) return;
 
       const onStopEnter = (e: maplibregl.MapLayerMouseEvent) => {
         const id = e.features?.[0]?.properties?.id as string | undefined;
@@ -793,7 +923,6 @@ export function TrackerMap({
         setHoveredStopId(null);
         map.getCanvas().style.cursor = "";
       };
-
       const onEnter = () => {
         map.getCanvas().style.cursor = "pointer";
       };
@@ -827,13 +956,10 @@ export function TrackerMap({
         const tst = Number(feat?.properties?.tst);
         if (!Number.isFinite(tst)) return;
         const acc = feat?.properties?.acc;
-        const accNum =
-          acc === null || acc === undefined ? null : Number(acc);
+        const accNum = acc === null || acc === undefined ? null : Number(acc);
         popup
           .setLngLat(e.lngLat)
-          .setHTML(
-            `<span class="fmt-crumb-tip">${crumbTip(tst, accNum)}</span>`,
-          )
+          .setHTML(`<span class="fmt-crumb-tip">${crumbTip(tst, accNum)}</span>`)
           .addTo(map);
         map.getCanvas().style.cursor = "pointer";
       };
@@ -841,41 +967,162 @@ export function TrackerMap({
         popup.remove();
         map.getCanvas().style.cursor = "";
       };
-      const onCrumbClick = (e: maplibregl.MapLayerMouseEvent) => {
-        const feat = e.features?.[0];
-        const tst = Number(feat?.properties?.tst);
-        if (!Number.isFinite(tst)) return;
-        e.preventDefault();
-        popup
-          .setLngLat(e.lngLat)
-          .setHTML(
-            `<span class="fmt-crumb-tip">${crumbTip(
-              tst,
-              Number(feat?.properties?.acc) || null,
-            )}</span>`,
-          )
-          .addTo(map);
+
+      const canvas = map.getCanvas();
+      const onPointerDown = (ev: PointerEvent) => {
+        pointerDownRef.current = { x: ev.clientX, y: ev.clientY };
+      };
+      canvas.addEventListener("pointerdown", onPointerDown, { passive: true });
+
+      const onUnifiedClick = (e: maplibregl.MapMouseEvent) => {
+        const origTarget = e.originalEvent?.target as HTMLElement | null;
+        if (origTarget && origTarget !== canvas) {
+          // Click on a control button, popup, or overlay — never treat as map click.
+          return;
+        }
+        if (performance.now() - lastDragEndAtRef.current < 250) {
+          return;
+        }
+        if (pointerDownRef.current && e.originalEvent) {
+          const moved = Math.hypot(
+            e.originalEvent.clientX - pointerDownRef.current.x,
+            e.originalEvent.clientY - pointerDownRef.current.y,
+          );
+          if (moved > 5) return;
+        }
+
+        if (!historyMode || !analysis) {
+          if (mobileLayoutRef.current) {
+            onMobileMapBackgroundTapRef.current?.();
+          }
+          return;
+        }
+
+        const existingLayers = (ids: string[]) =>
+          ids.filter((id) => Boolean(map.getLayer(id)));
+
+        // 1. Stops first (bubble or label) — highest priority
+        const stopLayers = existingLayers([LAYER.stopsBubble, LAYER.stopsLabels]);
+        if (stopLayers.length) {
+          const stopFeats = map.queryRenderedFeatures(e.point, {
+            layers: stopLayers,
+          });
+          const feat = stopFeats[0];
+          const stopId = feat?.properties?.id as string | undefined;
+          if (stopId) {
+            historyFeatureClickAtRef.current = performance.now();
+            const visitIds = String(feat?.properties?.visitIds ?? stopId)
+              .split(",")
+              .filter(Boolean);
+            const cluster = {
+              id: stopId,
+              stopIds: visitIds.length ? visitIds : [stopId],
+              latestStopId: stopId,
+            } as PlaceCluster;
+            const nextId = nextPlaceVisitId(
+              cluster,
+              selectedTimelineIdRef.current,
+              analysisStopsRef.current,
+            );
+            onTimelineSelectRef.current(
+              nextId ? { kind: "stop", id: nextId } : null,
+            );
+            if (mobileLayoutRef.current) {
+              onMobileHistoryFeatureTapRef.current?.();
+            }
+            return;
+          }
+        }
+
+        // 2. Trips second
+        const tripLayers = existingLayers([LAYER.tripsLine]);
+        if (tripLayers.length) {
+          const tripFeats = map.queryRenderedFeatures(e.point, {
+            layers: tripLayers,
+          });
+          const tripId = tripFeats[0]?.properties?.id as string | undefined;
+          if (tripId) {
+            historyFeatureClickAtRef.current = performance.now();
+            onTimelineSelectRef.current(
+              selectedTimelineIdRef.current === tripId
+                ? null
+                : { kind: "trip", id: tripId },
+            );
+            if (mobileLayoutRef.current) {
+              onMobileHistoryFeatureTapRef.current?.();
+            }
+            return;
+          }
+        }
+
+        // 3. Gaps third
+        const gapLayers = existingLayers([LAYER.gapsLine]);
+        if (gapLayers.length) {
+          const gapFeats = map.queryRenderedFeatures(e.point, {
+            layers: gapLayers,
+          });
+          const gapId = gapFeats[0]?.properties?.id as string | undefined;
+          if (gapId) {
+            historyFeatureClickAtRef.current = performance.now();
+            onTimelineSelectRef.current(
+              selectedTimelineIdRef.current === gapId
+                ? null
+                : { kind: "gap", id: gapId },
+            );
+            if (mobileLayoutRef.current) {
+              onMobileHistoryFeatureTapRef.current?.();
+            }
+            return;
+          }
+        }
+
+        // 4. Breadcrumbs fourth
+        const crumbLayers = existingLayers([LAYER.breadcrumbs]);
+        if (crumbLayers.length) {
+          const crumbFeats = map.queryRenderedFeatures(e.point, {
+            layers: crumbLayers,
+          });
+          const feat = crumbFeats[0];
+          const tst = Number(feat?.properties?.tst);
+          if (Number.isFinite(tst)) {
+            popup
+              .setLngLat(e.lngLat)
+              .setHTML(
+                `<span class="fmt-crumb-tip">${crumbTip(
+                  tst,
+                  Number(feat?.properties?.acc) || null,
+                )}</span>`,
+              )
+              .addTo(map);
+            return;
+          }
+        }
+
+        // 5. Empty map click clears selection without moving the camera.
+        if (selectedTimelineIdRef.current) {
+          onTimelineSelectRef.current(null);
+        }
+        if (mobileLayoutRef.current) {
+          onMobileMapBackgroundTapRef.current?.();
+        }
       };
 
-      map.on("click", LAYER.stopsBubble, onStopClick);
-      map.on("click", LAYER.tripsLine, onTripClick);
-      map.on("click", LAYER.gapsLine, onGapClick);
-      map.on("click", LAYER.breadcrumbs, onCrumbClick);
-      map.on("mouseenter", LAYER.stopsBubble, onStopEnter);
-      map.on("mouseleave", LAYER.stopsBubble, onStopLeave);
-      map.on("mouseenter", LAYER.tripsLine, onEnter);
-      map.on("mouseleave", LAYER.tripsLine, onLeave);
-      map.on("mouseenter", LAYER.gapsLine, onEnter);
-      map.on("mouseleave", LAYER.gapsLine, onLeave);
-      map.on("mouseenter", LAYER.breadcrumbs, onCrumbEnter);
-      map.on("mouseleave", LAYER.breadcrumbs, onCrumbLeave);
+      map.on("click", onUnifiedClick);
+      if (historyMode && analysis) {
+        map.on("mouseenter", LAYER.stopsBubble, onStopEnter);
+        map.on("mouseleave", LAYER.stopsBubble, onStopLeave);
+        map.on("mouseenter", LAYER.tripsLine, onEnter);
+        map.on("mouseleave", LAYER.tripsLine, onLeave);
+        map.on("mouseenter", LAYER.gapsLine, onEnter);
+        map.on("mouseleave", LAYER.gapsLine, onLeave);
+        map.on("mouseenter", LAYER.breadcrumbs, onCrumbEnter);
+        map.on("mouseleave", LAYER.breadcrumbs, onCrumbLeave);
+      }
 
       return () => {
         popup.remove();
-        map.off("click", LAYER.stopsBubble, onStopClick);
-        map.off("click", LAYER.tripsLine, onTripClick);
-        map.off("click", LAYER.gapsLine, onGapClick);
-        map.off("click", LAYER.breadcrumbs, onCrumbClick);
+        canvas.removeEventListener("pointerdown", onPointerDown);
+        map.off("click", onUnifiedClick);
         map.off("mouseenter", LAYER.stopsBubble, onStopEnter);
         map.off("mouseleave", LAYER.stopsBubble, onStopLeave);
         map.off("mouseenter", LAYER.tripsLine, onEnter);
@@ -891,47 +1138,26 @@ export function TrackerMap({
       const map = mapInstance.current;
       if (!map || !mapReady) return;
 
-      const onMapClick = (e: maplibregl.MapMouseEvent) => {
-        if (performance.now() - historyFeatureClickAtRef.current < 400) return;
-        const feats = map.queryRenderedFeatures(e.point, {
-          layers: [
-            LAYER.stopsBubble,
-            LAYER.tripsLine,
-            LAYER.gapsLine,
-            LAYER.breadcrumbs,
-          ],
-        });
-        if (feats.length) return;
-        // Clicking empty map clears the current stop/trip/gap selection.
-        if (selectedTimelineIdRef.current) {
-          onTimelineSelectRef.current(null);
-        }
-        if (mobileLayoutRef.current) {
-          onMobileMapBackgroundTapRef.current?.();
-        }
-      };
-      map.on("click", onMapClick);
-      return () => {
-        map.off("click", onMapClick);
-      };
-    }, [mapReady]);
-
-    useEffect(() => {
-      const map = mapInstance.current;
-      if (!map || !mapReady) return;
-
       const onUserGesture = (e: maplibregl.MapLibreEvent) => {
         if (!e.originalEvent) return;
         if (isProgrammaticMoveRef.current) return;
+        cameraStateRef.current = markUserCameraInteraction(
+          cameraStateRef.current,
+        );
         onMobileMapUserGestureRef.current?.();
+      };
+      const onDragEnd = () => {
+        lastDragEndAtRef.current = performance.now();
       };
 
       map.on("dragstart", onUserGesture);
+      map.on("dragend", onDragEnd);
       map.on("zoomstart", onUserGesture);
       map.on("rotatestart", onUserGesture);
       map.on("touchstart", onUserGesture);
       return () => {
         map.off("dragstart", onUserGesture);
+        map.off("dragend", onDragEnd);
         map.off("zoomstart", onUserGesture);
         map.off("rotatestart", onUserGesture);
         map.off("touchstart", onUserGesture);
@@ -1061,35 +1287,7 @@ export function TrackerMap({
       [],
     );
 
-    useEffect(() => {
-      if (!mapReady || !historyMode || !analysis || !selectedTimelineId) return;
-      const trip = analysis.trips.find((t) => t.id === selectedTimelineId);
-      if (!trip) return;
-      const map = mapInstance.current;
-      if (!map) return;
-      const bounds = boundsForTripFocus(
-        trip,
-        historyLocations,
-        analysis.stops,
-        analysis.gaps,
-      );
-      if (!bounds) return;
-      const b = new maplibregl.LngLatBounds(bounds[0], bounds[1]);
-      runProgrammaticCamera(() => {
-        map.fitBounds(b, {
-          padding: getPaddingRef.current(map),
-          maxZoom: maxZoomForTripDistance(trip.distanceM),
-          duration: 900,
-        });
-      });
-    }, [
-      analysis,
-      historyLocations,
-      historyMode,
-      mapReady,
-      runProgrammaticCamera,
-      selectedTimelineId,
-    ]);
+
 
     useEffect(() => {
       const map = mapInstance.current;

@@ -196,7 +196,7 @@ function addHistoryLayers(
       id: LAYER.tripsSelectedGlow,
       type: "line",
       source: SOURCE.trips,
-      filter: ["==", ["get", "selected"], true],
+      filter: ["==", ["get", "legRole"], "selected"],
       paint: {
         "line-color": legGlowColor(colors),
         "line-width": 11,
@@ -210,7 +210,7 @@ function addHistoryLayers(
       id: LAYER_TRIPS_SELECTED_CASING,
       type: "line",
       source: SOURCE.trips,
-      filter: ["==", ["get", "selected"], true],
+      filter: ["==", ["get", "legRole"], "selected"],
       paint: {
         "line-color": theme === "dark" ? "#0F172A" : "#FFFFFF",
         "line-width": 7.8,
