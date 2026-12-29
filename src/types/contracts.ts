@@ -321,6 +321,12 @@ export interface TrackerMapProps {
   historyMode: boolean;
   analysis: TrackAnalysis | null;
   selectedTimelineId: string | null;
+  selectionIntent?: {
+    id: string | null;
+    source: "sidebar" | "map" | "search" | "url" | "clear";
+    seq: number;
+  };
+  historyFitKey?: string | null;
   onTimelineSelect: (selection: HistoryTimelineSelection | null) => void;
   resolvedTheme: "light" | "dark";
   hudInsets?: { top: number; bottom: number; left: number; right: number };

@@ -90,9 +90,10 @@ describe("FMT-63 map & accuracy polish", () => {
       null,
       { selectedStop: dest, incomingTrip: inTrip, outgoingTrip: outTrip },
     );
-    expect(pills.features.length).toBe(2);
-    expect(pills.features[0]!.properties?.label).toContain("IN · Driving");
-    expect(pills.features[1]!.properties?.label).toContain("OUT · Driving");
+    // No big floating IN/OUT pills on the map — sidebar tiles act as the legend.
+    expect(pills.features.length).toBe(0);
+    expect(inFeat?.properties?.lineOpacity).toBeCloseTo(0.45, 2);
+    expect(outFeat?.properties?.lineOpacity).toBeCloseTo(0.45, 2);
 
     // Stops: dimmed unrelated stop label is hidden; duplicate Home return label is deduped
     const stopsGeo = buildStopsGeoJson([homeA, dest, homeB, other], {

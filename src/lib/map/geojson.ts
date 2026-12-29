@@ -24,13 +24,11 @@ import {
 } from "@/lib/map/labels";
 import { buildTripRoute } from "@/lib/map/routeGeometry";
 import type { TransitPackIndex } from "@/lib/track/transitPack";
-import { formatDurationSeconds } from "@/components/ui/avatarUtils";
 import { haversineMeters } from "@/lib/geo/distance";
 import {
   formatPlacePillLabel,
   type PlaceCluster,
 } from "@/lib/places/stopClusters";
-import { formatTripDistance } from "@/lib/track/transportMode";
 
 export { C2_SKY as TRIP_LINE_COLOR };
 
@@ -325,12 +323,19 @@ export function buildTripsGeoJson(
       legRole = "selected";
     }
     const recencyRank = recencyRankById.get(trip.id) ?? 0;
-    const { lineOpacity, lineWidth } = tripRecencyStyle(
+    const isStopContextLeg = legRole === "incoming" || legRole === "outgoing";
+    const { lineOpacity: recencyOpacity, lineWidth: recencyWidth } = tripRecencyStyle(
       recencyRank,
       tripCount,
       selected,
       hasSelection,
     );
+    const lineOpacity = isStopContextLeg ? 0.45 : recencyOpacity;
+    const lineWidth = isStopContextLeg
+      ? 2.8
+      : legRole === "selected"
+        ? Math.max(recencyWidth, 4.5)
+        : recencyWidth;
     const lineColor = legRoleColor(legRole, trip, theme);
     const base = {
       id: trip.id,
@@ -338,7 +343,7 @@ export function buildTripsGeoJson(
       legRole,
       recencyRank,
       lineOpacity,
-      lineWidth: selected ? Math.max(lineWidth, 4.5) : lineWidth,
+      lineWidth,
       distanceM: trip.distanceM,
       durationS: Math.max(0, trip.endTst - trip.startTst),
       snapped: route.snapped,
@@ -346,9 +351,8 @@ export function buildTripsGeoJson(
     const colored = route.snapped
       ? route.pieces.filter((pc) => pc.coordinates.length >= 2)
       : [];
-    if (colored.some((pc) => pc.color)) {
-      // Rail trip: keep official GTFS colour on the core line while preserving
-      // legRole for distinct incoming/outgoing halos and floating pills.
+    if (!isStopContextLeg && colored.some((pc) => pc.color)) {
+      // Rail trip (selected directly or overview): keep official GTFS/MTA colour.
       for (const pc of colored) {
         features.push({
           type: "Feature",
@@ -379,131 +383,24 @@ export function buildTripsGeoJson(
   return { type: "FeatureCollection", features };
 }
 
-function pointAlongLine(
-  coords: readonly [number, number][],
-  fraction: number,
-): [number, number] | null {
-  if (coords.length < 2) return coords[0] ?? null;
-  let total = 0;
-  const segLens: number[] = [];
-  for (let i = 1; i < coords.length; i++) {
-    const dx = coords[i]![0] - coords[i - 1]![0];
-    const dy = coords[i]![1] - coords[i - 1]![1];
-    const len = Math.hypot(dx, dy);
-    segLens.push(len);
-    total += len;
-  }
-  if (total <= 0) return coords[0]!;
-  const target = total * Math.max(0, Math.min(1, fraction));
-  let acc = 0;
-  for (let i = 0; i < segLens.length; i++) {
-    const len = segLens[i]!;
-    if (acc + len >= target && len > 0) {
-      const t = (target - acc) / len;
-      const a = coords[i]!;
-      const b = coords[i + 1]!;
-      return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-    }
-    acc += len;
-  }
-  return coords[coords.length - 1]!;
-}
-
-function modeShortLabel(trip: TripSegment): string {
-  const t = trip.transport;
-  if (!t) return "Trip";
-  if (t.mode === "subway" && t.transit?.legs?.[0]?.lines?.[0]) {
-    return `${t.transit.legs[0].lines[0]} Train`;
-  }
-  if (t.mode === "car") return "Driving";
-  if (t.mode === "walk") return "Walking";
-  if (t.mode === "subway") return "Subway";
-  if (t.mode === "train") return "Train";
-  if (t.mode === "plane") return "Flight";
-  return t.label || "Trip";
-}
-
-/**
- * Floating map pills for focused trip legs so incoming ("IN") and outgoing
- * ("OUT") routes read at a glance right on the map.
- */
 export function buildLegPillsGeoJson(
-  trips: TripSegment[],
-  locations: RecorderLocation[],
-  stops: StopSegment[],
-  gaps: GapSegment[],
-  pack: TransitPackIndex | null | undefined,
-  options: {
-    selectedStop?: StopSegment | null;
-    incomingTrip?: TripSegment | null;
-    outgoingTrip?: TripSegment | null;
-    selectedTrip?: TripSegment | null;
-  },
+  ...args: [
+    trips: TripSegment[],
+    locations: RecorderLocation[],
+    stops: StopSegment[],
+    gaps: GapSegment[],
+    pack: TransitPackIndex | null | undefined,
+    options: {
+      selectedStop?: StopSegment | null;
+      incomingTrip?: TripSegment | null;
+      outgoingTrip?: TripSegment | null;
+      selectedTrip?: TripSegment | null;
+    },
+  ]
 ): GeoJSON.FeatureCollection<GeoJSON.Point> {
-  const features: GeoJSON.Feature<GeoJSON.Point>[] = [];
-
-  const pushLeg = (
-    trip: TripSegment,
-    legRole: TripLegRole,
-    fraction: number,
-    durationOverrideS?: number,
-  ) => {
-    const route = buildTripRoute(trip, locations, stops, gaps, pack);
-    if (route.coordinates.length < 2) return;
-    const pt = pointAlongLine(route.coordinates, fraction);
-    if (!pt) return;
-    const durS =
-      durationOverrideS != null
-        ? Math.max(0, durationOverrideS)
-        : Math.max(0, trip.endTst - trip.startTst);
-    const mode = modeShortLabel(trip);
-    const prefix =
-      legRole === "incoming" ? "IN · " : legRole === "outgoing" ? "OUT · " : "";
-    const extraDist =
-      legRole === "selected" ? ` · ${formatTripDistance(trip.distanceM)}` : "";
-    const label = `${prefix}${mode} · ${formatDurationSeconds(durS)}${extraDist}`;
-    features.push({
-      type: "Feature",
-      properties: {
-        id: `pill-${trip.id}-${legRole}`,
-        tripId: trip.id,
-        legRole,
-        label,
-      },
-      geometry: { type: "Point", coordinates: pt },
-    });
-  };
-
-  if (options.selectedStop) {
-    const inDist = options.incomingTrip?.distanceM ?? 0;
-    const outDist = options.outgoingTrip?.distanceM ?? 0;
-    const skipMicroIn = Boolean(options.outgoingTrip) && inDist < 450 && outDist > 2000;
-    const skipMicroOut = Boolean(options.incomingTrip) && outDist < 450 && inDist > 2000;
-    if (options.incomingTrip && !skipMicroIn) {
-      pushLeg(
-        options.incomingTrip,
-        "incoming",
-        0.38,
-        options.selectedStop.arriveTst - options.incomingTrip.startTst,
-      );
-    }
-    if (options.outgoingTrip && !skipMicroOut) {
-      const start = Math.min(
-        options.selectedStop.leaveTst,
-        options.outgoingTrip.startTst,
-      );
-      pushLeg(
-        options.outgoingTrip,
-        "outgoing",
-        0.62,
-        options.outgoingTrip.endTst - start,
-      );
-    }
-  } else if (options.selectedTrip) {
-    pushLeg(options.selectedTrip, "selected", 0.5);
-  }
-
-  return { type: "FeatureCollection", features };
+  void args;
+  // No big floating IN/OUT pills on the map — the sidebar tiles act as the color-coded legend.
+  return { type: "FeatureCollection", features: [] };
 }
 
 /** Ensures trip collections only contain LineStrings (no route dot markers). */

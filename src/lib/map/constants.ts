@@ -4,10 +4,10 @@ export const C2_NAVY = "#11264A";
 export const C2_SEA_GLASS = "#2BD4C8";
 export const C2_SKY = "#38BDF8";
 export const C2_AMBER = "#FFB938";
-export const C2_INCOMING_DARK = "#2DD4BF";
-export const C2_INCOMING_LIGHT = "#0D9488";
-export const C2_OUTGOING_DARK = "#FB923C";
-export const C2_OUTGOING_LIGHT = "#EA580C";
+export const C2_INCOMING_DARK = "#22C55E";
+export const C2_INCOMING_LIGHT = "#16A34A";
+export const C2_OUTGOING_DARK = "#EC4899";
+export const C2_OUTGOING_LIGHT = "#DB2777";
 
 export const LAYER = {
   hotspotsHeatmap: "fmt-hotspots-heatmap",

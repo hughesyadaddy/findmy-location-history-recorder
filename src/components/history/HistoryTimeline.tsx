@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { MapPin, WifiOff } from "lucide-react";
+import { MapPin, Radio, WifiOff } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { CategoryPill } from "@/components/ui/CategoryPill";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -18,7 +18,8 @@ import type {
 import { InlinePlaceName } from "@/components/history/InlinePlaceName";
 import { hotspotForStop } from "./geoMatch";
 import { TravelBubble } from "./TravelBubble";
-import { StopSelectionContext } from "./SelectionContext";
+import { formatPillDate } from "@/lib/map/labels";
+import { selectionFocus } from "@/lib/track/selectionFocus";
 
 type TimelineRow =
   | { kind: "stop"; stop: StopSegment }
@@ -70,10 +71,15 @@ export function HistoryTimeline({
     return items.map((i) => i.row);
   }, [analysis.gaps, analysis.stops, analysis.trips]);
 
+  const focus = useMemo(
+    () => selectionFocus(analysis, selectedId),
+    [analysis, selectedId],
+  );
+
   useEffect(() => {
     if (!selectedId) return;
     const el = rowRefs.current.get(selectedId);
-    el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [selectedId]);
 
   if (
@@ -108,6 +114,14 @@ export function HistoryTimeline({
         if (row.kind === "trip") {
           const { trip } = row;
           const selected = selectedId === trip.id;
+          const legRole =
+            focus?.kind === "stop"
+              ? focus.incomingTrip?.id === trip.id
+                ? "incoming"
+                : focus.outgoingTrip?.id === trip.id
+                  ? "outgoing"
+                  : null
+              : null;
           return (
             <TravelBubble
               key={trip.id}
@@ -115,6 +129,7 @@ export function HistoryTimeline({
               stops={analysis.stops}
               stopPlaces={stopPlaces}
               selected={selected}
+              legRole={legRole}
               onSelect={onSelect}
               onTripFocus={onTripFocus}
               showGpsPings={showGpsPings}
@@ -251,17 +266,23 @@ export function HistoryTimeline({
                         />
                       </div>
                     ) : null}
-                    {place?.address && !selected ? (
-                      <p className="mt-1 flex items-start gap-1 text-xs text-[var(--c2-muted)]">
+                    {place?.address ? (
+                      <p
+                        className="mt-1 flex items-start gap-1 text-xs text-[var(--c2-muted)]"
+                        data-testid="stop-tile-address"
+                      >
                         <MapPin className="mt-0.5 h-3 w-3 shrink-0 text-[var(--c2-muted)]" aria-hidden />
-                        <span className="min-w-0 truncate">{place.address}</span>
+                        <span className={clsx("min-w-0", !selected && "truncate")}>
+                          {place.address}
+                        </span>
                       </p>
                     ) : null}
                     <p className="mt-1 text-xs text-[var(--c2-lead)]">
                       {formatClockRange(stop.arriveTst, stop.leaveTst)}
                       <span className="text-[var(--c2-muted)]">
                         {" "}
-                        · {formatDurationSeconds(dwell)}
+                        · {formatDurationSeconds(dwell)} ·{" "}
+                        {formatPillDate(stop.arriveTst, stop.leaveTst)}
                       </span>
                     </p>
                   </div>
@@ -272,17 +293,22 @@ export function HistoryTimeline({
                   ) : null}
                 </div>
               </button>
-              {selected ? (
-                <StopSelectionContext
-                  stop={stop}
-                  stops={analysis.stops}
-                  trips={analysis.trips}
-                  gaps={analysis.gaps}
-                  stopPlaces={stopPlaces}
-                  onSelect={onSelect}
-                  showGpsPings={showGpsPings}
-                  onToggleGpsPings={onToggleGpsPings}
-                />
+              {selected && onToggleGpsPings ? (
+                <div className="mt-2 flex items-center gap-2 border-t border-[var(--c2-border)] pt-2">
+                  <button
+                    type="button"
+                    data-testid="toggle-gps-pings"
+                    aria-pressed={showGpsPings}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--c2-border)] px-2 py-1 text-[11px] font-medium text-[var(--c2-muted)] transition-colors hover:text-[var(--c2-paper)]"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleGpsPings();
+                    }}
+                  >
+                    <Radio className="h-3 w-3" aria-hidden />
+                    <span>{showGpsPings ? "Hide GPS pings" : "Show GPS pings"}</span>
+                  </button>
+                </div>
               ) : null}
               {onFixStop ? (
                 <button
