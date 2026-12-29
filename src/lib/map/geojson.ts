@@ -18,6 +18,7 @@ import {
   formatGapPillLabel,
   formatStopPillLabel,
   stopLabelPriority,
+  truncatePillPlaceName,
   tripModeLineColor,
   tripRecencyStyle,
 } from "@/lib/map/labels";
@@ -93,7 +94,7 @@ export function buildHotspotsGeoJson(
       visitDays: Math.min(30, h.visitCount),
       visitCount: h.visitCount,
       totalDwellS: h.totalDwellS,
-      label: h.label ?? "",
+      label: truncatePillPlaceName(h.label ?? ""),
     },
     geometry: {
       type: "Point",
@@ -158,7 +159,7 @@ export function buildStopsGeoJson(
         // Out-and-back to the same location (e.g. Home): avoid stacked duplicate labels.
         pillLabel = "";
       } else if (sameOriginAndDest && stop.id === originStopId && !selected && placeName) {
-        pillLabel = placeName;
+        pillLabel = truncatePillPlaceName(placeName);
       } else {
         pillLabel = formatStopPillLabel(
           placeName,

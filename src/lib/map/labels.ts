@@ -31,18 +31,74 @@ export function formatPillDate(startTst: number, endTst: number = startTst): str
   return `${a.month} ${a.day}–${b.month} ${b.day}`;
 }
 
-/** On-map stop pill: `Home · 11h 40m · Dec 25` */
+/** In ems. Large enough that MapLibre keeps only the explicit line breaks. */
+export const MAP_PILL_MAX_WIDTH = 1000;
+
+/** Maximum place-name length on the map, including the ellipsis when truncated. */
+export const MAX_PILL_PLACE_NAME = 28;
+const MAX_PILL_PLACE_WIDTH = 20;
+
+function splitGraphemes(text: string): string[] {
+  if (typeof Intl.Segmenter === "function") {
+    return Array.from(
+      new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text),
+      (part) => part.segment,
+    );
+  }
+  return Array.from(text);
+}
+
+function approxGlyphWidth(g: string): number {
+  if (/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(g)) return 1.3;
+  const cp = g.codePointAt(0) ?? 0;
+  if (
+    (cp >= 0x1100 && cp <= 0x115f) ||
+    (cp >= 0x2e80 && cp <= 0xa4cf) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xff01 && cp <= 0xff60)
+  ) return 1;
+  if (/^[WM@%]$/.test(g)) return 1;
+  if (/^[mw]$/.test(g)) return 0.9;
+  if (/^[A-Z]$/.test(g)) return 0.75;
+  if (/^[ilI.,'!|:; ]$/.test(g)) return 0.32;
+  return 0.6;
+}
+
+/** Keep a place name on one line, truncating long names without splitting emoji. */
+export function truncatePillPlaceName(placeName: string): string {
+  const place = placeName.replace(/\s+/g, " ").trim();
+  const chars = splitGraphemes(place);
+  const widths = chars.map(approxGlyphWidth);
+  const total = widths.reduce((sum, w) => sum + w, 0);
+  if (chars.length <= MAX_PILL_PLACE_NAME && total <= MAX_PILL_PLACE_WIDTH) {
+    return place;
+  }
+  let width = 1; // reserve room for the ellipsis
+  let count = 0;
+  while (
+    count < chars.length &&
+    count < MAX_PILL_PLACE_NAME - 1 &&
+    width + widths[count]! <= MAX_PILL_PLACE_WIDTH
+  ) {
+    width += widths[count]!;
+    count++;
+  }
+  return chars.slice(0, count).join("").trimEnd() + "…";
+}
+
+/** On-map stop pill: place and duration on line 1, date on line 2. */
 export function formatStopPillLabel(
   placeName: string,
   dwellS: number,
   arriveTst?: number,
   leaveTst?: number,
 ): string {
-  const place = placeName.trim() || "Stop";
+  const place = truncatePillPlaceName(placeName) || "Stop";
   const base = `${place} · ${formatDwellDuration(dwellS)}`;
   if (arriveTst == null) return base;
   const date = formatPillDate(arriveTst, leaveTst ?? arriveTst);
-  return date ? `${base} · ${date}` : base;
+  return date ? `${base}\n${date}` : base;
 }
 
 /** Gap badge along dashed gap line. */
