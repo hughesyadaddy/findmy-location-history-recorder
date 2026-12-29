@@ -25,6 +25,10 @@ import {
 } from "@/lib/map/geojson";
 import { faceDataUrl, initialsFromName } from "@/components/ui/avatarUtils";
 import { suppressOverviewPersonMarkers } from "@/components/map/overviewMarkers";
+import {
+  nextPlaceVisitId,
+  type PlaceCluster,
+} from "@/lib/places/stopClusters";
 import { selectBreadcrumbPoints } from "@/components/map/pingAvatars";
 import { selectionFocus } from "@/lib/track/selectionFocus";
 import { arrivalStopForTrip, departureStopForTrip } from "@/lib/map/routeGeometry";
@@ -136,6 +140,7 @@ export function TrackerMap({
   resolvedTheme,
   hudInsets,
   stopPlaceNames = {},
+  placeClusters = null,
   showGpsPings = false,
 }: TrackerMapProps) {
     const containerRef = useRef<HTMLDivElement>(null);
@@ -174,9 +179,13 @@ export function TrackerMap({
 
     const historyFeatureClickAtRef = useRef(0);
     const selectedTimelineIdRef = useRef<string | null>(selectedTimelineId);
+    const analysisStopsRef = useRef(analysis?.stops ?? []);
     useEffect(() => {
       selectedTimelineIdRef.current = selectedTimelineId;
     }, [selectedTimelineId]);
+    useEffect(() => {
+      analysisStopsRef.current = analysis?.stops ?? [];
+    }, [analysis]);
 
     /** Trips whose recorded pings are shown: the selected trip, or both legs of a selected stop. */
     const focusTrips = useMemo(() => {
@@ -583,6 +592,7 @@ export function TrackerMap({
         focusStopIds: focus ? focus.stopIds : null,
         originStopId,
         destStopId,
+        placeClusters,
       });
       const trips = buildTripsGeoJson(
         analysis.trips,
@@ -637,6 +647,7 @@ export function TrackerMap({
       selectedTimelineId,
       hoveredStopId,
       stopPlaceNames,
+      placeClusters,
       resolvedTheme,
       focusTrips,
       showGpsPings,
@@ -689,6 +700,7 @@ export function TrackerMap({
       selectedTimelineId,
       hoveredStopId,
       stopPlaceNames,
+      placeClusters,
       styleVersion,
     ]);
 
@@ -727,9 +739,20 @@ export function TrackerMap({
         if (!id) return;
         e.preventDefault();
         historyFeatureClickAtRef.current = performance.now();
-        onTimelineSelectRef.current(
-          selectedTimelineIdRef.current === id ? null : { kind: "stop", id },
+        const visitIds = String(feat?.properties?.visitIds ?? id)
+          .split(",")
+          .filter(Boolean);
+        const cluster = {
+          id,
+          stopIds: visitIds.length ? visitIds : [id],
+          latestStopId: id,
+        } as PlaceCluster;
+        const nextId = nextPlaceVisitId(
+          cluster,
+          selectedTimelineIdRef.current,
+          analysisStopsRef.current,
         );
+        onTimelineSelectRef.current(nextId ? { kind: "stop", id: nextId } : null);
         if (mobileLayoutRef.current) {
           onMobileHistoryFeatureTapRef.current?.();
         }

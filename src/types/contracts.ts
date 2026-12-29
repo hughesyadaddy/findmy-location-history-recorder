@@ -332,6 +332,8 @@ export interface TrackerMapProps {
   onMobileMapUserGesture?: () => void;
   /** Resolved place names keyed by stop id (history map pills). */
   stopPlaceNames?: Record<string, string>;
+  /** One map pin per physical place. */
+  placeClusters?: import("@/lib/places/stopClusters").PlaceCluster[] | null;
   /** Face payload (PNG/JPEG data URL) for history stop avatars. */
   historyFace?: string | null;
   historyDisplayName?: string;
