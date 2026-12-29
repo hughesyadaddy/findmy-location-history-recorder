@@ -26,6 +26,10 @@ import { buildTripRoute } from "@/lib/map/routeGeometry";
 import type { TransitPackIndex } from "@/lib/track/transitPack";
 import { formatDurationSeconds } from "@/components/ui/avatarUtils";
 import { haversineMeters } from "@/lib/geo/distance";
+import {
+  formatPlacePillLabel,
+  type PlaceCluster,
+} from "@/lib/places/stopClusters";
 import { formatTripDistance } from "@/lib/track/transportMode";
 
 export { C2_SKY as TRIP_LINE_COLOR };
@@ -116,7 +120,66 @@ export type BuildStopsOptions = {
   focusStopIds?: ReadonlySet<string> | null;
   originStopId?: string | null;
   destStopId?: string | null;
+  /** When given, one pin is drawn per place instead of per visit. */
+  placeClusters?: readonly PlaceCluster[] | null;
 };
+
+
+function buildPlacePinsGeoJson(
+  _stops: StopSegment[],
+  clusters: readonly PlaceCluster[],
+  options: BuildStopsOptions,
+): GeoJSON.FeatureCollection<GeoJSON.Point> {
+  const {
+    selectedId,
+    hoveredId = null,
+    focusStopIds = null,
+    originStopId = null,
+    destStopId = null,
+  } = options;
+  const features: GeoJSON.Feature<GeoJSON.Point>[] = clusters.map((cluster, orderIndex) => {
+    const ids = cluster.stopIds;
+    const selected = selectedId != null && ids.includes(selectedId);
+    const hovered = hoveredId != null && ids.includes(hoveredId);
+    const related =
+      focusStopIds != null && ids.some((id) => focusStopIds.has(id));
+    const dimmed = focusStopIds != null && !related;
+    let stopRole: StopRole = "normal";
+    if (selected) stopRole = "selected";
+    else if (originStopId && ids.includes(originStopId)) stopRole = "origin";
+    else if (destStopId && ids.includes(destStopId)) stopRole = "destination";
+    const dwellS = cluster.totalDwellS;
+    const pillLabel = dimmed ? "" : formatPlacePillLabel(cluster);
+    const clickId = cluster.latestStopId;
+    return {
+      type: "Feature",
+      properties: {
+        id: clickId,
+        visitIds: ids.join(","),
+        dwellS,
+        dwellHeat: dwellHeatWeight(dwellS),
+        visitDays: cluster.visitCount,
+        bubbleRadius: selected
+          ? stopBubbleRadiusFromDwell(dwellS) + 2
+          : stopBubbleRadiusFromDwell(dwellS),
+        selected,
+        hovered,
+        related,
+        dimmed,
+        stopRole,
+        placeName: cluster.name ?? "",
+        pillLabel,
+        labelPriority: stopLabelPriority(dwellS, selected, hovered),
+        orderIndex,
+      },
+      geometry: {
+        type: "Point",
+        coordinates: [cluster.lon, cluster.lat],
+      },
+    };
+  });
+  return { type: "FeatureCollection", features };
+}
 
 export function buildStopsGeoJson(
   stops: StopSegment[],
@@ -129,6 +192,7 @@ export function buildStopsGeoJson(
     focusStopIds = null,
     originStopId = null,
     destStopId = null,
+    placeClusters = null,
   } = options;
   const originStop = originStopId ? stops.find((s) => s.id === originStopId) : null;
   const destStop = destStopId ? stops.find((s) => s.id === destStopId) : null;
@@ -137,6 +201,10 @@ export function buildStopsGeoJson(
     destStop != null &&
     originStop.id !== destStop.id &&
     haversineMeters(originStop.lat, originStop.lon, destStop.lat, destStop.lon) <= 120;
+
+  if (placeClusters && placeClusters.length) {
+    return buildPlacePinsGeoJson(stops, placeClusters, options);
+  }
 
   const features: GeoJSON.Feature<GeoJSON.Point>[] = stops.map((stop, orderIndex) => {
     const dwellS = dwellSeconds(stop);

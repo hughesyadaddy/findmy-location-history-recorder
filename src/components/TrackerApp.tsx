@@ -58,6 +58,10 @@ import { resetMockProvider } from "@/lib/mock/provider";
 import { filterPeople } from "@/lib/search/peopleSearch";
 import { classifyTripsWithServer } from "@/lib/places/tripsClient";
 import { analyzeTrack, fetchNycTransitPack, type TransitPackIndex } from "@/lib/track";
+import {
+  applyPlaceClusterNames,
+  clusterStopPlaces,
+} from "@/lib/places/stopClusters";
 import { resolveDateRange } from "@/lib/time/ranges";
 import type {
   AuthState,
@@ -261,13 +265,23 @@ export function TrackerApp() {
     [people, selectedKey],
   );
 
+  const displayStopPlaces = useMemo(() => {
+    if (!analysis) return stopPlaces;
+    return applyPlaceClusterNames(analysis.stops, stopPlaces);
+  }, [analysis, stopPlaces]);
+
+  const placeClusters = useMemo(() => {
+    if (!analysis) return [];
+    return clusterStopPlaces(analysis.stops, displayStopPlaces);
+  }, [analysis, displayStopPlaces]);
+
   const stopPlaceNames = useMemo(() => {
     const out: Record<string, string> = {};
-    for (const [id, place] of Object.entries(stopPlaces)) {
+    for (const [id, place] of Object.entries(displayStopPlaces)) {
       if (place.name?.trim()) out[id] = place.name.trim();
     }
     return out;
-  }, [stopPlaces]);
+  }, [displayStopPlaces]);
 
   const filteredPeople = useMemo(
     () => filterPeople(people, searchQuery),
@@ -766,7 +780,7 @@ export function TrackerApp() {
       if (urlState.selectedId && analysis) {
         const stop = analysis.stops.find((s) => s.id === urlState.selectedId);
         if (stop) {
-          const place = stopPlaces[stop.id];
+          const place = displayStopPlaces[stop.id];
           return (
             place?.name?.trim() || stop.placeLabel || "Selected stop"
           );
@@ -794,7 +808,7 @@ export function TrackerApp() {
     analysis,
     people.length,
     selectedPerson,
-    stopPlaces,
+    displayStopPlaces,
     urlState.selectedId,
   ]);
 
@@ -832,7 +846,7 @@ export function TrackerApp() {
   ]);
 
   const fixInitial =
-    fixStop && stopPlaces[fixStop.id] ? stopPlaces[fixStop.id]! : null;
+    fixStop && displayStopPlaces[fixStop.id] ? displayStopPlaces[fixStop.id]! : null;
 
   const renameStopForProfile = useMemo(() => {
     if (!analysis || !urlState.selectedId) return null;
@@ -861,7 +875,7 @@ export function TrackerApp() {
           person={selectedPerson}
           place={
             urlState.selectedId
-              ? (stopPlaces[urlState.selectedId] ?? null)
+              ? (displayStopPlaces[urlState.selectedId] ?? null)
               : null
           }
           ongoingGap={ongoingGap}
@@ -874,7 +888,7 @@ export function TrackerApp() {
         <DateRangeControl value={urlState} onChange={onDateRangeChange} />
         <HistoryTimeline
           analysis={analysis}
-          stopPlaces={stopPlaces}
+          stopPlaces={displayStopPlaces}
           selectedId={urlState.selectedId}
           onSelect={onTimelineSelect}
           onTripFocus={onTripFocus}
@@ -961,6 +975,7 @@ export function TrackerApp() {
             isMobile ? minimizeSheetOnMapGesture : undefined
           }
           stopPlaceNames={stopPlaceNames}
+          placeClusters={placeClusters}
           historyFace={selectedPerson?.face ?? null}
           historyDisplayName={selectedPerson?.displayName}
           showGpsPings={showGpsPings}
